@@ -367,8 +367,12 @@ function plan() {
   };
   /** Draw a few strokes on a canvas with a finger-like pointer. @param {any} page @param {string} id */
   const scrawl = async (page, id) => {
-    const box = await page.locator(`[data-bot="${id}"]`).boundingBox({ timeout: 1000 }).catch(() => null);
-    if (!box) return; // gone from the screen
+    const loc = page.locator(`[data-bot="${id}"]`);
+    if (!(await loc.count())) return; // gone from the screen
+    // A new waiting screen starts at the top; bring its doodle pad into the viewport before drawing.
+    await loc.scrollIntoViewIfNeeded({ timeout: 1000 }).catch(() => {});
+    const box = await loc.boundingBox({ timeout: 1000 }).catch(() => null);
+    if (!box) return;
     for (let s = 0; s < 3; s++) {
       const y = box.y + box.height * (0.25 + s * 0.25);
       await page.mouse.move(box.x + box.width * 0.15, y);
