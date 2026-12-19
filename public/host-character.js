@@ -29,8 +29,6 @@
   let lastActive = 0;
   el.classList.add('away');
   let enabled = R.store('rumpus.narrator') !== false; // on by default; lobby toggle
-  /** @type {HTMLAudioElement | null} */
-  let voice = null;
   /** Narrator voice: a Kokoro voice id, or 'classic' (espeak / the browser's voice). */
   let voiceId = R.store('rumpus.voice') || 'af_heart';
   const VOICES = [['af_heart', 'Natural — US female'], ['am_michael', 'Natural — US male'], ['bf_emma', 'Natural — UK female'], ['bm_george', 'Natural — UK male'], ['classic', 'Classic robot']];
@@ -63,7 +61,7 @@
   // ---- Kokoro: made by the server when it can (Docker: native, fast), else in a worker on this TV
   /** @type {Worker | null} */
   let worker = null;
-  /** 'server' / 'worker' once a natural voice is ready; 'none' if there isn't one. */
+  /** 'server' / 'worker' only once a natural voice is actually ready. */
   let engine = /** @type {'loading' | 'server' | 'worker' | 'none'} */ ('loading');
   let seq = 0;
   const C = /** @type {any} */ (window).CABIN;
@@ -71,19 +69,24 @@
   /** The line being spoken: its id, what to do with each part, and how to drop it. */
   /** @type {{ id: number, onPart: (k: number, buf: AudioBuffer) => void, onError: () => void, abort: () => void } | null} */
   let line = null;
-  /** A line asked for while the model was still loading: spoken once it's ready (if still fresh). */
+  /** A line asked for while either model was still loading: only the newest one may play later. */
   /** @type {{ t: string, at: number } | null} */
   let waiting = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let voicePoll = null;
   /** How the natural voice is doing (the debug panel and tests). */
   const info = { engine: 'loading', threads: 0, firstMs: /** @type {number | null} */ (null) };
 
   const ready = (/** @type {'server' | 'worker'} */ e) => {
+    if (voicePoll) { clearTimeout(voicePoll); voicePoll = null; }
     engine = e; info.engine = e;
     const w = waiting; waiting = null;
-    if (w && Date.now() - w.at < 2500 && enabled) speakNatural(w.t);
+    if (w && Date.now() - w.at < 2500 && enabled) void speakNatural(w.t);
   };
   /** The model in a worker on this TV (GitHub Pages, or a server without the native runtime). @param {string | null} dtype */
   function startWorker(dtype) {
+    if (worker || engine === 'worker') return;
+    engine = 'loading'; info.engine = 'loading';
     try {
       worker = new Worker(base + 'tts-worker.js', { type: 'module' });
       worker.onmessage = (e) => {
@@ -95,50 +98,41 @@
         }
         if (!line || d.id !== line.id) return; // an old line: dropped
         if (d.error || !d.samples) { line.onError(); return; }
-        const ctx = audio();
-        if (!ctx) return;
+        const ctx = actx;
+        if (!ctx) { line.onError(); return; }
         const buf = ctx.createBuffer(1, d.samples.length, d.rate);
         buf.copyToChannel(d.samples, 0);
         line.onPart(d.k, buf);
       };
-      worker.onerror = () => { worker = null; engine = 'none'; info.engine = 'none'; };
+      worker.onerror = () => {
+        worker = null; engine = 'none'; info.engine = 'none'; waiting = null;
+        if (line) line.onError();
+      };
       worker.postMessage({ id: 0, text: '', dtype }); // load the model now, while the room fills up
-    } catch (e) { worker = null; engine = 'none'; info.engine = 'none'; }
+    } catch (e) { worker = null; engine = 'none'; info.engine = 'none'; waiting = null; }
   }
-  // Ask what this server/build has (a missing file would log a 404 on the TV).
-  void fetch(base + 'api/voice').then((r) => r.json()).then((/** @type {{ available?: boolean, server?: boolean, dtype?: string }} */ v) => {
-    if (v && v.server) return ready('server');
-    if (!v || !v.available || typeof Worker === 'undefined') { engine = 'none'; info.engine = 'none'; return; }
-    startWorker(v.dtype || null);
-  }).catch(() => { engine = 'none'; info.engine = 'none'; });
-
-  /** Cut a line into short parts so the first one is ready fast: sentences, then clauses of long
-   * sentences; tiny bits ride along with a neighbour. @param {string} t */
-  function parts(t) {
-    const out = [];
-    for (const sentence of t.split(/(?<=[.!?…])\s+/)) {
-      // Clauses of longer sentences: the first sound waits only for the first clause.
-      if (sentence.length <= 50) { out.push(sentence); continue; }
-      out.push(...sentence.split(/(?<=[,;:])\s+|\s+(?=—)/));
-    }
-    /** @type {string[]} */
-    const merged = [];
-    for (const p of out.map((x) => x.trim()).filter(Boolean)) {
-      if (merged.length && (p.length < 14 || merged[merged.length - 1].length < 14) && merged[merged.length - 1].length + p.length < 60) merged[merged.length - 1] += ' ' + p;
-      else merged.push(p);
-    }
-    // The first part is only a few words: the voice starts as soon as those are made, the rest is
-    // made while they play (on a TV, a whole first sentence took seconds).
-    const words = merged.length ? merged[0].split(' ') : [];
-    if (words.length > 6) merged.splice(0, 1, words.slice(0, 4).join(' '), words.slice(4).join(' '));
-    return merged;
+  // Native startup is asynchronous. Poll its state rather than treating loading as ready; a failed
+  // native model selects the browser worker on the next response.
+  function checkVoice() {
+    void fetch(base + 'api/voice').then((r) => r.json()).then((/** @type {{ available?: boolean, server?: boolean, loading?: boolean, status?: string, dtype?: string }} */ v) => {
+      const route = R.narratorAudio.endpoint(v, typeof Worker !== 'undefined');
+      if (route === 'server') return ready('server');
+      if (route === 'loading') {
+        engine = 'loading'; info.engine = 'loading';
+        voicePoll = setTimeout(checkVoice, 250);
+        return;
+      }
+      if (route === 'worker') return startWorker(v && typeof v.dtype === 'string' ? v.dtype : null);
+      engine = 'none'; info.engine = 'none'; waiting = null;
+    }).catch(() => { engine = 'none'; info.engine = 'none'; waiting = null; });
   }
+  checkVoice();
 
-  // Natural-voice audio plays through Web Audio: parts are scheduled back to back (no gaps, no
-  // files), and a new line stops the old one at once.
+  // Natural and classic narration share one Web Audio context and one fade-safe player.
   /** @type {AudioContext | null} */
   let actx = null;
-  function audio() {
+  /** @returns {Promise<AudioContext | null>} null when the browser has not unlocked audio */
+  async function audio() {
     // The music's AudioContext, not a second one (see music.js audio()).
     if (!actx) {
       try {
@@ -147,12 +141,12 @@
       } catch (e) { return null; }
     }
     const c = /** @type {AudioContext} */ (actx);
-    if (c.state !== 'running') void c.resume();
-    return c;
+    try { if (c.state !== 'running') await c.resume(); } catch (e) { return null; }
+    return c.state === 'running' ? c : null;
   }
-  /** @type {AudioBufferSourceNode[]} */
-  let playing = [];
-  let nextAt = 0;
+  /** @typedef {{ schedule: (buf: AudioBuffer, opts?: { last?: boolean }) => number, stop: () => void, startLine: () => void }} NarratorPlayer */
+  /** @type {NarratorPlayer | null} */
+  let player = null;
   /** Recently made parts by voice + text: repeated lines ("Time's up!") start instantly. */
   /** @type {Map<string, AudioBuffer>} */
   const made = new Map();
@@ -165,18 +159,18 @@
   const FIRST_PART_MS = 2000;
   const LATE_LIMIT = 2;
 
+  /** @type {AbortController | null} */
+  let classicAbort = null;
   function stopNatural() {
-    for (const n of playing) { try { n.stop(); } catch (e) { /* not started */ } }
-    playing = [];
+    seq++; // also invalidates a line waiting for audio unlock
+    if (classicAbort) { classicAbort.abort(); classicAbort = null; }
     if (line) line.abort();
     line = null;
+    if (player) player.stop();
   }
 
-  // The voice shares the music's AudioContext and ends in its master limiter (a second context made
-  // some TVs resample the songs high-pitched, and the two outputs clipped in the system mixer). Each
-  // part is scaled to a fixed peak (VOICE_PEAK) and goes through a voice limiter first, leaving
-  // headroom for the (ducked) music underneath.
-  const VOICE_PEAK = 0.5;
+  // The voice shares the music's AudioContext and ends in its master limiter. A second context made
+  // some TVs resample songs and let the separate outputs clip in the system mixer.
   /** @type {AudioNode | null} */
   let voiceOut = null;
   /** @param {AudioContext} ctx */
@@ -189,31 +183,15 @@
     voiceOut = lim;
     return lim;
   }
-  /** Gain that brings this part's loudest sample to VOICE_PEAK (never boosts more than ×2). @param {AudioBuffer} buf */
-  function peakGain(buf) {
-    let peak = 0;
-    for (let c = 0; c < buf.numberOfChannels; c++) {
-      const d = buf.getChannelData(c);
-      for (let i = 0; i < d.length; i++) { const v = d[i] < 0 ? -d[i] : d[i]; if (v > peak) peak = v; }
-    }
-    return peak > 0 ? Math.min(2, VOICE_PEAK / peak) : 1;
-  }
-  /** @param {AudioBuffer} buf */
-  function schedule(buf) {
-    const ctx = /** @type {AudioContext} */ (actx);
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const level = ctx.createGain();
-    level.gain.value = peakGain(buf);
-    src.connect(level);
-    level.connect(voiceBus(ctx));
-    const at = Math.max(ctx.currentTime + 0.03, nextAt);
-    src.start(at);
-    nextAt = at + buf.duration;
-    playing.push(src);
-    src.onended = () => { playing = playing.filter((x) => x !== src); };
-    talkUntil = Math.max(talkUntil, Date.now() + (nextAt - ctx.currentTime) * 1000);
-    wake();
+  /** @param {AudioContext} ctx @returns {NarratorPlayer} */
+  function playback(ctx) {
+    if (player) return player;
+    const created = R.narratorAudio.createPlayer(ctx, voiceBus(ctx), (/** @type {number} */ seconds) => {
+      talkUntil = Math.max(talkUntil, Date.now() + seconds * 1000);
+      wake();
+    });
+    player = created;
+    return created;
   }
 
   /** One line for the lobby: what the 🎙 picker will actually sound like right now. */
@@ -232,16 +210,17 @@
 
   /** Speak with Kokoro, part by part. Falls back to the classic voice only if it fails.
    * @param {string} t @param {{ patience?: number, done?: (ok: boolean) => void }} [opt] */
-  function speakNatural(t, opt = {}) {
+  async function speakNatural(t, opt = {}) {
     stopNatural();
     const done = opt.done || (() => {});
-    if (engine === 'loading') { waiting = { t, at: Date.now() }; done(false); return; } // say it when ready
-    const ctx = audio();
-    if (!ctx || engine === 'none') { done(false); classic(t, false); return; }
-    nextAt = 0;
-    const list = parts(t);
-    const key = (/** @type {string} */ p) => voiceId + '|' + p;
+    if (engine === 'loading') { waiting = { t, at: Date.now() }; done(false); return; } // loading is not lateness
     const id = ++seq;
+    const ctx = await audio();
+    if (id !== seq) return; // replaced or muted while the browser unlocked audio
+    if (!ctx || engine === 'none') { done(false); await classic(t, false); return; }
+    playback(ctx).startLine();
+    const list = R.narratorAudio.parts(t);
+    const key = (/** @type {string} */ p) => voiceId + '|' + p;
     const t0 = Date.now();
     let got = 0;
     let started = false;
@@ -260,8 +239,11 @@
       while (early.has(got)) {
         const b = /** @type {AudioBuffer} */ (early.get(got));
         early.delete(got);
-        if (!started) { started = true; clearTimeout(late); lateLines = 0; info.firstMs = Date.now() - t0; done(true); }
-        schedule(b);
+        playback(ctx).schedule(b, { last: got === list.length - 1 });
+        if (!started) {
+          started = true; clearTimeout(late); lateLines = 0; info.firstMs = Date.now() - t0;
+          done(true); // audio() awaited the running context; this is not a suspended-context false positive
+        }
         got++;
       }
     };
@@ -282,7 +264,7 @@
         if (made.size > MADE_MAX) made.delete(/** @type {string} */ (made.keys().next().value));
         play(k, buf);
       },
-      onError: () => { clearTimeout(late); if (line && line.id === id) { stopNatural(); done(false); classic(t, false); } },
+      onError: () => { clearTimeout(late); if (line && line.id === id) { stopNatural(); done(false); void classic(t, false); } },
       abort: () => { clearTimeout(late); requests.forEach((r) => r.abort()); if (engine === 'worker' && worker) worker.postMessage({ cancel: true }); },
     };
     const mine = line;
@@ -320,8 +302,9 @@
     return all.toSorted((a, b) => score(b) - score(a))[0] || null;
   }
 
-  /** espeak-ng (server) or the browser's voice. @param {string} t @param {boolean} fr */
-  function classic(t, fr) {
+  /** espeak-ng through the shared voice bus (Docker), or the browser's own voice as a last resort.
+   * @param {string} t @param {boolean} fr */
+  async function classic(t, fr) {
     if (C && 'speechSynthesis' in window) {
       hush();
       const u = new SpeechSynthesisUtterance(t);
@@ -331,12 +314,26 @@
       speechSynthesis.speak(u);
       return;
     }
-    const a = new Audio('/api/tts?text=' + encodeURIComponent(t) + (fr ? '&lang=fr' : ''));
-    voice = a;
-    a.play().catch(() => {
-      // No server voice (e.g. running outside the container): use the browser's, if any.
+    const id = ++seq;
+    const ctx = await audio();
+    if (id !== seq) return;
+    const browserFallback = () => {
       if ('speechSynthesis' in window) { hush(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); }
-    });
+    };
+    if (!ctx) { browserFallback(); return; }
+    playback(ctx).startLine();
+    const ac = new AbortController();
+    classicAbort = ac;
+    try {
+      const r = await fetch('/api/tts?text=' + encodeURIComponent(t) + (fr ? '&lang=fr' : ''), { signal: ac.signal });
+      if (!r.ok) throw new Error('classic voice ' + r.status);
+      const buf = await ctx.decodeAudioData(await r.arrayBuffer());
+      if (id === seq) playback(ctx).schedule(buf, { last: true });
+    } catch (e) {
+      if (id === seq && !(e instanceof DOMException && e.name === 'AbortError')) browserFallback();
+    } finally {
+      if (classicAbort === ac) classicAbort = null;
+    }
   }
 
   // 30 fps clock: bob while idle, flap the mouth while talking, jump when cheering. Rocco is on the
@@ -382,7 +379,6 @@
     talkUntil = Date.now() + Math.min(ms, 600 + t.length * 55);
     wake();
     if (!enabled) return;
-    if (voice) { voice.pause(); voice = null; }
     hush();
     stopNatural();
     waiting = null;
@@ -391,8 +387,8 @@
     // Kokoro speaks English only; French rooms, the "Classic robot" choice and TVs without the
     // model (or too slow for it) use the classic voice.
     if (!fr && voiceId.startsWith('sys:') && speakSystem(t)) return;
-    if (fr || !naturalOn()) { classic(t, fr); return; }
-    speakNatural(t);
+    if (fr || !naturalOn()) { void classic(t, fr); return; }
+    void speakNatural(t);
   }
 
   function cheer() { cheerUntil = Date.now() + 1500; wake(); }
@@ -401,7 +397,7 @@
     say, cheer,
     isEnabled: () => enabled,
     /** @param {boolean} on */
-    setEnabled(on) { enabled = on; R.store('rumpus.narrator', on); if (!on) { if (voice) voice.pause(); stopNatural(); waiting = null; } },
+    setEnabled(on) { enabled = on; R.store('rumpus.narrator', on); if (!on) { hush(); stopNatural(); waiting = null; } },
     /** @param {boolean} on */
     show(on) { el.hidden = !on; },
     voices: voiceList,
@@ -412,10 +408,10 @@
     /** True once the natural voice is loaded (tests / the debug panel). */
     natural: () => engine === 'server' || engine === 'worker',
     /** Speak with the natural voice only; resolves whether it worked (tests). */
-    testNatural: (/** @type {string} */ t, /** @type {number} */ ms) => new Promise((/** @type {(ok: boolean) => void} */ res) => speakNatural(speakable(t), { patience: ms, done: res })),
+    testNatural: (/** @type {string} */ t, /** @type {number} */ ms) => new Promise((/** @type {(ok: boolean) => void} */ res) => { void speakNatural(speakable(t), { patience: ms, done: res }); }),
     /** Threads the voice runs on, and how long the last line took to start (ms). */
     voiceInfo: () => ({ ...info, isolated: !!window.crossOriginIsolated }),
-    /** Tests: the gain a voice part gets (peaks land at VOICE_PEAK, so voice + ducked music can't clip). */
-    voicePeakGain: peakGain,
+    /** Tests: the boost chosen once for a line (peaks stay under VOICE_PEAK). */
+    voicePeakGain: R.narratorAudio.lineGain,
   };
 })();

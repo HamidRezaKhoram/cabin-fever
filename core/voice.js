@@ -47,7 +47,12 @@ function start(dir) {
   worker.unref();
   worker.on('message', (/** @type {any} */ m) => {
     if (m.ready) { state = 'ready'; console.log(`  narrator: natural voice ready (server, ${process.env.RUMPUS_VOICE_DTYPE || dtypeOf(dir)})`); return pump(); }
-    if (m.failed) { state = 'failed'; console.log(`  narrator: server voice not available (${m.failed.split('\n')[0]}); the TV makes its own`); return; }
+    if (m.failed) {
+      state = 'failed';
+      console.log(`  narrator: server voice not available (${m.failed.split('\n')[0]}); the TV makes its own`);
+      flushFailed(); // requests queued while the model loaded must not hang forever
+      return;
+    }
     if (busy && m.id === busy.id) { const j = busy; busy = null; j.done(m); pump(); }
   });
   worker.on('error', (/** @type {Error} */ e) => { state = 'failed'; console.warn('[voice] worker error:', e.message); flushFailed(); });

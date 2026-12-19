@@ -54,11 +54,15 @@ window.Rumpus = /** @type {RumpusNS} */ (/** @type {unknown} */ (Object.assign(w
     win: () => { [523, 659, 784, 659, 784, 1047].forEach((f, i) => tone(f, 0.3, 'square', 0.07, i * 0.12)); },
     thunder: () => { tone(55, 1.2, 'sawtooth', 0.12); tone(40, 1.6, 'sine', 0.15, 0.05); },
   };
-  // Prefer the music engine's sfx bus (volume slider) when it's loaded (TV).
+  // Prefer the music engine's sfx bus (volume slider) when it's loaded (TV). On the TV, stay silent
+  // before PRESS START rather than opening a second AudioContext (a player can join on the title screen).
   const sfx = new Proxy({}, {
     get: (_, k) => () => {
       const m = window.Rumpus.music;
-      if (m && m.isEnabled()) return m.sfx[k] && m.sfx[k]();
+      if (m) {
+        if (m.isEnabled()) return m.sfx[k] && m.sfx[k]();
+        return;
+      }
       const f = fallbackSfx[String(k)];
       return f && f();
     },
