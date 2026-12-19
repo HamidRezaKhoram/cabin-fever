@@ -187,9 +187,20 @@ app.get('/api/voice/say', (/** @type {any} */ req, /** @type {any} */ res) => {
   if (!text) { res.status(400).end(); return; }
   let gone = false;
   res.on('close', () => { if (!res.writableEnded) gone = true; }); // the TV dropped this line
-  void voice.speak(text, String(req.query.v || ''), () => gone).then((w) => {
+  /** @type {{ cached: boolean, queueMs: number, inferenceMs: number, encodeMs: number } | null} */
+  let timing = null;
+  void voice.speak(text, String(req.query.v || ''), () => gone, (t) => { timing = t; }).then((w) => {
     if (gone || res.headersSent) return;
     if (!w) { res.status(503).end(); return; }
+    if (timing) {
+      const ms = (/** @type {number} */ n) => n.toFixed(2);
+      res.set({
+        'X-Voice-Cached': timing.cached ? '1' : '0',
+        'X-Voice-Queue-Ms': ms(timing.queueMs),
+        'X-Voice-Inference-Ms': ms(timing.inferenceMs),
+        'X-Voice-Encode-Ms': ms(timing.encodeMs),
+      });
+    }
     res.type('audio/wav').set('Cache-Control', 'no-store').send(w);
   });
 });

@@ -66,22 +66,28 @@
   let seq = 0;
   const C = /** @type {any} */ (window).CABIN;
   const base = C ? '' : '/';
-  /** The line being spoken: its id, what to do with each part, and how to drop it. */
-  /** @type {{ id: number, onPart: (k: number, buf: AudioBuffer) => void, onError: () => void, abort: () => void } | null} */
-  let line = null;
   /** A line asked for while either model was still loading: only the newest one may play later. */
-  /** @type {{ t: string, at: number } | null} */
+  /** @type {{ t: string, at: number, trace: VoiceTrace } | null} */
   let waiting = null;
   /** @type {ReturnType<typeof setTimeout> | null} */
   let voicePoll = null;
   /** How the natural voice is doing (the debug panel and tests). */
   const info = { engine: 'loading', threads: 0, firstMs: /** @type {number | null} */ (null) };
+  /** @typedef {{ queueMs?: number, inferenceMs?: number, encodeMs?: number, responseMs?: number, decodeMs?: number, cached?: boolean }} VoiceMeta */
+  /** @typedef {{ mark: (stage: 'ready' | 'unlocked', at?: number) => void, elapsed: (at?: number) => number, chunk: (index: number, data: VoiceMeta & { durationMs?: number, scheduledMs?: number, audibleMs?: number, leadMs?: number }) => void, snapshot: () => { requested: number, ready: number | null, unlocked: number | null, chunks: Array<Record<string, number | boolean>> } }} VoiceTrace */
+  /** @typedef {{ part: (k: number, buf: AudioBuffer, meta: VoiceMeta) => void, fail: () => void }} JobListener */
+  /** @typedef {{ key: string, id: number, list: string[], voice: string, buffers: Map<number, AudioBuffer>, meta: Map<number, VoiceMeta>, listeners: Set<JobListener>, background: boolean, remaining: number, promise: Promise<boolean>, done: (ok: boolean) => void, abort: () => void }} EnsureJob */
+  /** @type {Map<number, { job: EnsureJob, indexes: number[] }>} */
+  const workerJobs = new Map();
+  /** @type {{ speak: VoiceTrace | null, prepare: VoiceTrace | null }} */
+  const traces = { speak: null, prepare: null };
 
   const ready = (/** @type {'server' | 'worker'} */ e) => {
     if (voicePoll) { clearTimeout(voicePoll); voicePoll = null; }
     engine = e; info.engine = e;
     const w = waiting; waiting = null;
-    if (w && Date.now() - w.at < 2500 && enabled) void speakNatural(w.t);
+    if (w && Date.now() - w.at < 2500 && enabled) void speakNatural(w.t, { trace: w.trace });
+    flushPrepare();
   };
   /** The model in a worker on this TV (GitHub Pages, or a server without the native runtime). @param {string | null} dtype */
   function startWorker(dtype) {
@@ -96,20 +102,28 @@
           if (info.threads < 2) console.info('[narrator] natural voice on 1 thread (page not cross-origin isolated): it may lag');
           return ready('worker');
         }
-        if (!line || d.id !== line.id) return; // an old line: dropped
-        if (d.error || !d.samples) { line.onError(); return; }
+        const routed = workerJobs.get(d.id);
+        if (!routed) return; // an old line: dropped
+        if (d.error || !d.samples) { finishJob(routed.job, false); return; }
+        const index = routed.indexes[d.k];
+        if (index == null) return; // malformed/old chunk number: ignore it
         const ctx = actx;
-        if (!ctx) { line.onError(); return; }
+        if (!ctx) { finishJob(routed.job, false); return; }
+        const decodeAt = performance.now();
         const buf = ctx.createBuffer(1, d.samples.length, d.rate);
         buf.copyToChannel(d.samples, 0);
-        line.onPart(d.k, buf);
+        completePart(routed.job, index, buf, {
+          queueMs: Number(d.queueMs) || 0, inferenceMs: Number(d.inferenceMs) || 0,
+          responseMs: 0, decodeMs: performance.now() - decodeAt,
+        });
       };
       worker.onerror = () => {
         worker = null; engine = 'none'; info.engine = 'none'; waiting = null;
-        if (line) line.onError();
+        for (const { job } of workerJobs.values()) finishJob(job, false);
+        failPrepare();
       };
       worker.postMessage({ id: 0, text: '', dtype }); // load the model now, while the room fills up
-    } catch (e) { worker = null; engine = 'none'; info.engine = 'none'; waiting = null; }
+    } catch (e) { worker = null; engine = 'none'; info.engine = 'none'; waiting = null; failPrepare(); }
   }
   // Native startup is asynchronous. Poll its state rather than treating loading as ready; a failed
   // native model selects the browser worker on the next response.
@@ -123,8 +137,8 @@
         return;
       }
       if (route === 'worker') return startWorker(v && typeof v.dtype === 'string' ? v.dtype : null);
-      engine = 'none'; info.engine = 'none'; waiting = null;
-    }).catch(() => { engine = 'none'; info.engine = 'none'; waiting = null; });
+      engine = 'none'; info.engine = 'none'; waiting = null; failPrepare();
+    }).catch(() => { engine = 'none'; info.engine = 'none'; waiting = null; failPrepare(); });
   }
   checkVoice();
 
@@ -147,11 +161,15 @@
   /** @typedef {{ schedule: (buf: AudioBuffer, opts?: { last?: boolean }) => number, stop: () => void, startLine: () => void }} NarratorPlayer */
   /** @type {NarratorPlayer | null} */
   let player = null;
-  /** Recently made parts by voice + text: repeated lines ("Time's up!") start instantly. */
-  /** @type {Map<string, AudioBuffer>} */
-  const made = new Map();
-  /** Decoded parts kept (each is a few hundred KB of PCM: 80 held tens of MB on a TV). */
-  const MADE_MAX = 20;
+  /** Recently made parts by voice + text: repeated lines start from memory and hits refresh recency. */
+  const made = R.narratorAudio.createCache(20);
+  /** @type {Map<string, EnsureJob>} */
+  const ensuring = new Map();
+  let jobSeq = 0;
+  /** @type {{ job: EnsureJob, listener: JobListener } | null} */
+  let activeSpeech = null;
+  /** @type {Map<string, { t: string, voice: string, trace: VoiceTrace, promise: Promise<boolean>, done: (ok: boolean) => void }>} */
+  const prepareWaiting = new Map();
   /** Lines in a row whose first part came too late: this TV can't keep up → classic voice. */
   let lateLines = 0;
   /** The first sound of a line must come within this long, or the line is skipped (its text is on
@@ -164,8 +182,11 @@
   function stopNatural() {
     seq++; // also invalidates a line waiting for audio unlock
     if (classicAbort) { classicAbort.abort(); classicAbort = null; }
-    if (line) line.abort();
-    line = null;
+    if (activeSpeech) {
+      const current = activeSpeech;
+      activeSpeech = null;
+      cancelListener(current.job, current.listener);
+    }
     if (player) player.stop();
   }
 
@@ -208,38 +229,205 @@
   /** Can the natural voice speak right now? (While it loads, lines wait for it.) */
   const naturalOn = () => voiceId !== 'classic' && !voiceId.startsWith('sys:') && engine !== 'none' && lateLines < LATE_LIMIT;
 
+  /** Finish a shared synthesis job exactly once. @param {EnsureJob} job @param {boolean} ok */
+  function finishJob(job, ok) {
+    if (job.remaining < 0) return;
+    job.remaining = -1;
+    ensuring.delete(job.key);
+    workerJobs.delete(job.id);
+    job.done(ok);
+    if (!ok) for (const listener of [...job.listeners]) listener.fail();
+  }
+
+  /** Cache and fan out one completed chunk to every listener (speech and silent preparation).
+   * @param {EnsureJob} job @param {number} k @param {AudioBuffer} buf @param {VoiceMeta} meta */
+  function completePart(job, k, buf, meta) {
+    if (job.remaining < 0) return;
+    made.set(job.voice + '|' + job.list[k], buf);
+    job.buffers.set(k, buf);
+    job.meta.set(k, meta);
+    job.remaining--;
+    for (const listener of [...job.listeners]) listener.part(k, buf, meta);
+    if (job.remaining === 0) finishJob(job, true);
+  }
+
+  /** Remove one listener without aborting a request another listener still needs.
+   * @param {EnsureJob} job @param {JobListener} listener */
+  function cancelListener(job, listener) {
+    job.listeners.delete(listener);
+    if (job.listeners.size || job.remaining < 0) return;
+    job.abort();
+    finishJob(job, false);
+  }
+
+  /** Synthesize a line into cache. Existing jobs are shared and replay their completed chunks.
+   * @param {string} t @param {string} voice @param {AudioContext} ctx @param {boolean} background
+   * @param {JobListener} listener @returns {EnsureJob} */
+  function ensureLine(t, voice, ctx, background, listener) {
+    const list = R.narratorAudio.parts(t);
+    const key = voice + '|' + t;
+    const existing = ensuring.get(key);
+    if (existing) {
+      const escalate = existing.background && !background;
+      existing.background = existing.background && background;
+      if (escalate && engine === 'worker' && worker) worker.postMessage({ boost: true, id: existing.id });
+      existing.listeners.add(listener);
+      for (const [k, buf] of existing.buffers) listener.part(k, buf, { ...(existing.meta.get(k) || {}), cached: true });
+      return existing;
+    }
+
+    /** @type {(ok: boolean) => void} */
+    let resolve = () => {};
+    const promise = new Promise((/** @type {(ok: boolean) => void} */ r) => { resolve = r; });
+    /** @type {EnsureJob} */
+    const job = {
+      key, id: ++jobSeq, list, voice, buffers: new Map(), meta: new Map(), listeners: new Set([listener]),
+      background, remaining: 0, promise, done: resolve, abort: () => {},
+    };
+    ensuring.set(key, job);
+    /** @type {number[]} */
+    const todo = [];
+    for (let k = 0; k < list.length; k++) {
+      const hit = made.get(voice + '|' + list[k]);
+      if (hit) { job.buffers.set(k, hit); job.meta.set(k, { cached: true }); }
+      else todo.push(k);
+    }
+    job.remaining = todo.length;
+    for (const [k, buf] of job.buffers) listener.part(k, buf, { cached: true });
+    if (!todo.length) { finishJob(job, true); return job; }
+
+    /** @type {(() => void)[]} */
+    const aborts = [];
+    job.abort = () => {
+      for (const abort of aborts) abort();
+      if (workerJobs.has(job.id) && worker) worker.postMessage({ cancelId: job.id });
+    };
+    if (engine === 'worker') {
+      workerJobs.set(job.id, { job, indexes: todo });
+      /** @type {Worker} */ (worker).postMessage({ id: job.id, parts: todo.map((k) => list[k]), voice, background });
+      return job;
+    }
+
+    // Server: requests share this job; ordered playback is handled by each listener's `early` map.
+    for (const part of todo) {
+      const ac = new AbortController();
+      aborts.push(() => ac.abort());
+      const requestedAt = performance.now();
+      void fetch(`${base}api/voice/say?v=${encodeURIComponent(voice)}&t=${encodeURIComponent(list[part])}`, { signal: ac.signal })
+        .then(async (r) => {
+          if (!r.ok) throw new Error('voice ' + r.status);
+          const queueMs = Number(r.headers.get('x-voice-queue-ms')) || 0;
+          const inferenceMs = Number(r.headers.get('x-voice-inference-ms')) || 0;
+          const encodeMs = Number(r.headers.get('x-voice-encode-ms')) || 0;
+          const cached = r.headers.get('x-voice-cached') === '1';
+          const ab = await r.arrayBuffer();
+          const decodeAt = performance.now();
+          const buf = await ctx.decodeAudioData(ab);
+          completePart(job, part, buf, {
+            queueMs, inferenceMs, encodeMs, responseMs: decodeAt - requestedAt,
+            decodeMs: performance.now() - decodeAt, cached,
+          });
+        })
+        .catch((e) => {
+          if (e instanceof DOMException && e.name === 'AbortError') return;
+          job.abort();
+          finishJob(job, false);
+        });
+    }
+    return job;
+  }
+
+  /** Run a silent prepare after the engine is ready. @param {string} t @param {string} voice
+   * @param {VoiceTrace} trace */
+  async function runPrepare(t, voice, trace) {
+    if (!enabled || engine === 'none' || (R.i18n && R.i18n.lang() === 'fr')) return false;
+    trace.mark('ready');
+    const ctx = await audio();
+    if (!ctx || !enabled) return false;
+    trace.mark('unlocked');
+    const job = ensureLine(t, voice, ctx, true, {
+      part: (k, buf, meta) => trace.chunk(k, { ...meta, durationMs: buf.duration * 1000 }),
+      fail: () => {},
+    });
+    return job.promise;
+  }
+
+  /** Start every prepare that waited for engine readiness. */
+  function flushPrepare() {
+    const jobs = [...prepareWaiting.values()];
+    prepareWaiting.clear();
+    for (const job of jobs) void runPrepare(job.t, job.voice, job.trace).then((ok) => job.done(ok));
+  }
+
+  /** Resolve loading prepares as unavailable, not as speech errors. */
+  function failPrepare() {
+    for (const job of prepareWaiting.values()) job.done(false);
+    prepareWaiting.clear();
+  }
+
+  /** Prepare a line into cache without speech, ducking, cancellation, or a speech-bubble change.
+   * @param {string} text @param {string} [voice] @returns {Promise<boolean>} */
+  function prepare(text, voice = voiceId) {
+    const t = speakable(text);
+    const trace = R.narratorAudio.createTrace();
+    traces.prepare = trace;
+    if (!t || !enabled || !VOICES.slice(0, -1).some((v) => v[0] === voice) || (R.i18n && R.i18n.lang() === 'fr') || engine === 'none' || lateLines >= LATE_LIMIT) return Promise.resolve(false);
+    const key = voice + '|' + t;
+    const already = prepareWaiting.get(key);
+    if (already) return already.promise;
+    if (engine !== 'loading') return runPrepare(t, voice, trace);
+    /** @type {(ok: boolean) => void} */
+    let done = () => {};
+    const promise = new Promise((/** @type {(ok: boolean) => void} */ r) => { done = r; });
+    prepareWaiting.set(key, { t, voice, trace, promise, done });
+    return promise;
+  }
+
   /** Speak with Kokoro, part by part. Falls back to the classic voice only if it fails.
-   * @param {string} t @param {{ patience?: number, done?: (ok: boolean) => void }} [opt] */
+   * @param {string} t @param {{ patience?: number, done?: (ok: boolean) => void, trace?: VoiceTrace }} [opt] */
   async function speakNatural(t, opt = {}) {
     stopNatural();
     const done = opt.done || (() => {});
-    if (engine === 'loading') { waiting = { t, at: Date.now() }; done(false); return; } // loading is not lateness
+    const trace = opt.trace || R.narratorAudio.createTrace();
+    traces.speak = trace;
+    if (engine === 'loading') { waiting = { t, at: Date.now(), trace }; done(false); return; } // loading is not lateness
+    trace.mark('ready');
     const id = ++seq;
     const ctx = await audio();
     if (id !== seq) return; // replaced or muted while the browser unlocked audio
     if (!ctx || engine === 'none') { done(false); await classic(t, false); return; }
+    trace.mark('unlocked');
     playback(ctx).startLine();
     const list = R.narratorAudio.parts(t);
-    const key = (/** @type {string} */ p) => voiceId + '|' + p;
     const t0 = Date.now();
     let got = 0;
     let started = false;
     /** Parts that arrived early, waiting for the ones before them. @type {Map<number, AudioBuffer>} */
     const early = new Map();
     const late = setTimeout(() => {
-      if (started || !line || line.id !== id) return;
-      // Too slow on this TV: skip this line (the text is on screen) rather than talk over the next.
+      if (started || id !== seq) return;
       lateLines++;
       if (lateLines >= LATE_LIMIT) console.warn('[narrator] this TV is too slow for the natural voice — using the classic one');
       stopNatural();
       done(false);
     }, opt.patience || FIRST_PART_MS);
-    const play = (/** @type {number} */ k, /** @type {AudioBuffer} */ buf) => {
+    const play = (/** @type {number} */ k, /** @type {AudioBuffer} */ buf, /** @type {VoiceMeta} */ meta) => {
+      trace.chunk(k, { ...meta, durationMs: buf.duration * 1000 });
       early.set(k, buf);
       while (early.has(got)) {
         const b = /** @type {AudioBuffer} */ (early.get(got));
         early.delete(got);
-        playback(ctx).schedule(b, { last: got === list.length - 1 });
+        const at = playback(ctx).schedule(b, { last: got === list.length - 1 });
+        const scheduledAt = performance.now();
+        const outputMs = 1000 * ((/** @type {AudioContext & { outputLatency?: number }} */ (ctx).outputLatency || 0) + (ctx.baseLatency || 0));
+        let audibleAt = scheduledAt + (at - ctx.currentTime) * 1000 + outputMs;
+        if (typeof ctx.getOutputTimestamp === 'function') {
+          const stamp = ctx.getOutputTimestamp();
+          if (typeof stamp.contextTime === 'number' && typeof stamp.performanceTime === 'number' && stamp.contextTime > 0) {
+            audibleAt = stamp.performanceTime + (at - stamp.contextTime) * 1000;
+          }
+        }
+        trace.chunk(got, { scheduledMs: trace.elapsed(scheduledAt), audibleMs: trace.elapsed(audibleAt), leadMs: Math.max(0, (at - ctx.currentTime) * 1000) });
         if (!started) {
           started = true; clearTimeout(late); lateLines = 0; info.firstMs = Date.now() - t0;
           done(true); // audio() awaited the running context; this is not a suspended-context false positive
@@ -247,46 +435,12 @@
         got++;
       }
     };
-    // Parts already made come from memory; only the rest are asked for.
-    const todo = [];
-    for (let k = 0; k < list.length; k++) {
-      const hit = made.get(key(list[k]));
-      if (hit && todo.length === 0) play(k, hit); else todo.push(k);
-    }
-    if (!todo.length) { clearTimeout(late); return; }
-    const offset = todo[0];
-    /** @type {AbortController[]} */
-    const requests = [];
-    line = {
-      id,
-      onPart: (k, buf) => {
-        made.set(key(list[k]), buf);
-        if (made.size > MADE_MAX) made.delete(/** @type {string} */ (made.keys().next().value));
-        play(k, buf);
-      },
-      onError: () => { clearTimeout(late); if (line && line.id === id) { stopNatural(); done(false); void classic(t, false); } },
-      abort: () => { clearTimeout(late); requests.forEach((r) => r.abort()); if (engine === 'worker' && worker) worker.postMessage({ cancel: true }); },
-    };
-    const mine = line;
-    if (engine === 'worker') {
-      // The worker numbers parts from 0: map them back to their place in the line.
-      const onPart = mine.onPart;
-      mine.onPart = (k, buf) => onPart(k + offset, buf);
-      /** @type {Worker} */ (worker).postMessage({ id, parts: list.slice(offset), voice: voiceId });
-      return;
-    }
-    // Server: one request per part, all at once; the server makes them in order and the first
-    // plays as soon as it arrives. A newer line aborts these (the server skips what it hasn't started).
-    for (let k = offset; k < list.length; k++) {
-      const ac = new AbortController();
-      requests.push(ac);
-      const part = k;
-      void fetch(`${base}api/voice/say?v=${encodeURIComponent(voiceId)}&t=${encodeURIComponent(list[k])}`, { signal: ac.signal })
-        .then((r) => { if (!r.ok) throw new Error('voice ' + r.status); return r.arrayBuffer(); })
-        .then((ab) => ctx.decodeAudioData(ab))
-        .then((buf) => { if (line === mine) mine.onPart(part, buf); })
-        .catch((e) => { if (line === mine && !(e && e.name === 'AbortError')) mine.onError(); });
-    }
+    const listener = /** @type {JobListener} */ ({
+      part: play,
+      fail: () => { clearTimeout(late); if (id === seq) { stopNatural(); done(false); void classic(t, false); } },
+    });
+    const job = ensureLine(t, voiceId, ctx, false, listener);
+    activeSpeech = { job, listener };
   }
 
   /** The browser's own voice closest to the chosen narrator (accent, then female/male by name —
@@ -394,7 +548,7 @@
   function cheer() { cheerUntil = Date.now() + 1500; wake(); }
 
   R.host = {
-    say, cheer,
+    say, cheer, prepare,
     isEnabled: () => enabled,
     /** @param {boolean} on */
     setEnabled(on) { enabled = on; R.store('rumpus.narrator', on); if (!on) { hush(); stopNatural(); waiting = null; } },
@@ -409,8 +563,16 @@
     natural: () => engine === 'server' || engine === 'worker',
     /** Speak with the natural voice only; resolves whether it worked (tests). */
     testNatural: (/** @type {string} */ t, /** @type {number} */ ms) => new Promise((/** @type {(ok: boolean) => void} */ res) => { void speakNatural(speakable(t), { patience: ms, done: res }); }),
-    /** Threads the voice runs on, and how long the last line took to start (ms). */
-    voiceInfo: () => ({ ...info, isolated: !!window.crossOriginIsolated }),
+    /** Threads, last-line timing spans, and output-clock details (debug/tests; no unbounded log). */
+    voiceInfo: () => ({
+      ...info, isolated: !!window.crossOriginIsolated,
+      timing: traces.speak ? traces.speak.snapshot() : null,
+      prepareTiming: traces.prepare ? traces.prepare.snapshot() : null,
+      contextState: actx ? actx.state : null,
+      sampleRate: actx ? actx.sampleRate : null,
+      baseLatency: actx ? actx.baseLatency || 0 : null,
+      outputLatency: actx ? /** @type {AudioContext & { outputLatency?: number }} */ (actx).outputLatency || 0 : null,
+    }),
     /** Tests: the boost chosen once for a line (peaks stay under VOICE_PEAK). */
     voicePeakGain: R.narratorAudio.lineGain,
   };

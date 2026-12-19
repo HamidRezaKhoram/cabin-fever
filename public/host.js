@@ -154,7 +154,10 @@ function narratePrompt(g) {
   // A game's first prompt waits for the intro card (and its line) to finish; every other prompt is
   // read the moment it's on screen (a fixed 900 ms wait made the voice trail the text).
   const wait = Math.max(0, introUntil - Date.now());
-  if (wait) setTimeout(() => window.Rumpus.host.say(text), wait); else window.Rumpus.host.say(text);
+  // The intro gives us four seconds of public, already-visible text to synthesize in the background.
+  // prepare() never plays or interrupts the intro line; say() still owns the actual start time.
+  if (wait) { void window.Rumpus.host.prepare(text); setTimeout(() => window.Rumpus.host.say(text), wait); }
+  else window.Rumpus.host.say(text);
 }
 /** When the current intro card goes away (showIntro). */
 let introUntil = 0;
@@ -1224,7 +1227,8 @@ function render() {
       // Games with their own narration (spell duels, hidden roles, the dock reveal…) give Rocco a line.
       const impl = window.Rumpus.games[g.gameId];
       const line = impl && impl.narrate ? impl.narrate(state) : null;
-      if (line) setTimeout(() => window.Rumpus.host.say(line), 400);
+      // Same public line, same 400 ms delay: spend it synthesizing, not waiting to start synthesis.
+      if (line) { void window.Rumpus.host.prepare(line); setTimeout(() => window.Rumpus.host.say(line), 400); }
       // …and big moments: a shake (and confetti) timed to the reveal.
       const m = impl && impl.moment ? impl.moment(state) : null;
       if (m && m.shakeAt != null) fx.shake(m.shakeAt);

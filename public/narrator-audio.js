@@ -128,5 +128,46 @@
     return { schedule, stop, startLine: stop };
   }
 
-  R.narratorAudio = { endpoint, parts, lineGain, partGain, createPlayer, VOICE_PEAK, FADE_SECONDS };
+  /** Small insertion-ordered cache; a hit refreshes recency. @param {number} max */
+  function createCache(max) {
+    /** @type {Map<string, AudioBuffer>} */
+    const values = new Map();
+    return {
+      /** @param {string} key */
+      get(key) {
+        const hit = values.get(key);
+        if (hit) { values.delete(key); values.set(key, hit); }
+        return hit;
+      },
+      /** @param {string} key @param {AudioBuffer} value */
+      set(key, value) {
+        if (values.has(key)) values.delete(key);
+        values.set(key, value);
+        while (values.size > max) values.delete(/** @type {string} */ (values.keys().next().value));
+      },
+      keys: () => [...values.keys()],
+    };
+  }
+
+  /** Last-line timing only: a few records per chunk, not a per-frame log or an unbounded history.
+   * @param {() => number} [now] */
+  function createTrace(now = () => performance.now()) {
+    const requested = now();
+    const stages = { requested: 0, ready: /** @type {number | null} */ (null), unlocked: /** @type {number | null} */ (null) };
+    /** @type {Map<number, Record<string, number | boolean>>} */
+    const chunks = new Map();
+    return {
+      /** @param {'ready' | 'unlocked'} stage @param {number} [at] */
+      mark(stage, at = now()) { stages[stage] = Math.max(0, at - requested); },
+      /** @param {number} [at] */
+      elapsed(at = now()) { return Math.max(0, at - requested); },
+      /** @param {number} index @param {Record<string, number | boolean>} data */
+      chunk(index, data) { chunks.set(index, { ...(chunks.get(index) || {}), ...data }); },
+      snapshot() {
+        return { ...stages, chunks: [...chunks.entries()].sort((a, b) => a[0] - b[0]).map(([index, data]) => ({ index, ...data })) };
+      },
+    };
+  }
+
+  R.narratorAudio = { endpoint, parts, lineGain, partGain, createPlayer, createCache, createTrace, VOICE_PEAK, FADE_SECONDS };
 })();

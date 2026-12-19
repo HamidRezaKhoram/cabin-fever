@@ -14,7 +14,8 @@ const path = require('path');
 const VOICES = ['af_heart', 'am_michael', 'bf_emma', 'bm_george'];
 const CACHE_BYTES = 48 * 1024 * 1024;
 
-/** @typedef {{ id: number, text: string, voice: string, done: (r: { rate?: number, samples?: Float32Array, error?: string }) => void, gone: () => boolean }} Job */
+/** @typedef {{ cached: boolean, queueMs: number, inferenceMs: number, encodeMs: number }} VoiceTiming */
+/** @typedef {{ id: number, text: string, voice: string, done: (r: { rate?: number, samples?: Float32Array, inferenceMs?: number, error?: string }) => void, gone: () => boolean, queuedAt: number, startedAt: number, observe: (timing: VoiceTiming) => void }} Job */
 
 /** @type {any} */
 let worker = null;
@@ -71,6 +72,7 @@ function pump() {
   const j = queue.shift();
   if (!j) return;
   busy = j;
+  j.startedAt = performance.now();
   worker.postMessage({ id: j.id, text: j.text, voice: j.voice });
 }
 
@@ -88,7 +90,7 @@ function wav(samples, rate) {
 /** @param {string} key @param {Buffer} w */
 function remember(key, w) {
   const had = cache.get(key);
-  if (had) cacheBytes -= had.length;
+  if (had) { cacheBytes -= had.length; cache.delete(key); }
   cache.set(key, w);
   cacheBytes += w.length;
   while (cacheBytes > CACHE_BYTES && cache.size > 1) {
@@ -100,24 +102,35 @@ function remember(key, w) {
 
 /**
  * One part of a line as WAV. `gone()` says the asker left (skip it if not started).
- * @param {string} text @param {string} voice @param {() => boolean} gone @returns {Promise<Buffer | null>}
+ * `observe` receives queue/inference/encode timings once a cached or synthesized result is ready.
+ * @param {string} text @param {string} voice @param {() => boolean} gone
+ * @param {(timing: VoiceTiming) => void} [observe] @returns {Promise<Buffer | null>}
  */
-function speak(text, voice, gone) {
+function speak(text, voice, gone, observe = () => {}) {
   const v = VOICES.includes(voice) ? voice : VOICES[0];
   const key = v + '|' + text;
   const hit = cache.get(key);
-  if (hit) return Promise.resolve(hit);
+  if (hit) {
+    cache.delete(key); cache.set(key, hit); // refresh recency for frequently repeated prompts
+    observe({ cached: true, queueMs: 0, inferenceMs: 0, encodeMs: 0 });
+    return Promise.resolve(hit);
+  }
   if (state !== 'ready' && state !== 'loading') return Promise.resolve(null);
   return new Promise((resolve) => {
-    queue.push({
-      id: ++seq, text, voice: v, gone,
+    /** @type {Job} */
+    const job = {
+      id: ++seq, text, voice: v, gone, queuedAt: performance.now(), startedAt: 0, observe,
       done: (r) => {
         if (!r.samples || !r.rate) return resolve(null);
+        const encodeAt = performance.now();
         const w = wav(r.samples, r.rate);
+        const encodeMs = Math.max(0, performance.now() - encodeAt);
         remember(key, w);
+        observe({ cached: false, queueMs: Math.max(0, job.startedAt - job.queuedAt), inferenceMs: Number(r.inferenceMs) || 0, encodeMs });
         resolve(w);
       },
-    });
+    };
+    queue.push(job);
     pump();
   });
 }
