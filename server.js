@@ -176,7 +176,10 @@ const voice = require('./core/voice');
 voice.start(TTS_DIR);
 app.get('/api/voice', (req, res) => {
   const available = fs.existsSync(path.join(TTS_DIR, 'model', 'config.json'));
-  res.json({ available, dtype: available ? voice.dtypeOf(TTS_DIR) : null, server: ['ready', 'loading'].includes(voice.status()) });
+  const status = voice.status();
+  // Loading is not readiness: the TV polls this endpoint and never penalises cold model startup as
+  // a slow spoken line. On failure, `available` still lets it fall back to the browser worker.
+  res.json({ available, dtype: available ? voice.dtypeOf(TTS_DIR) : null, status, server: status === 'ready', loading: status === 'loading' });
 });
 // One part of a narrator line (a sentence or clause) as WAV.
 app.get('/api/voice/say', (/** @type {any} */ req, /** @type {any} */ res) => {
