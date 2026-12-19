@@ -223,6 +223,15 @@ function playersSummary(room) {
   }));
 }
 
+/** The slim roster phones actually draw (avatars/names/looks). Everything else they need about
+ * themselves (own score, team, shy…) is in `you`, so another player's score or connection status
+ * doesn't make every phone re-render. @param {Room} room */
+function phonePlayers(room) {
+  return [...room.players.values()].map((p) => ({
+    id: p.id, nickname: p.nickname, avatar: p.avatar, look: p.look || null,
+  }));
+}
+
 // --- teams -------------------------------------------------------------------
 /** @param {Room} room */
 function teamSizes(room) {
@@ -362,7 +371,15 @@ function flush(room) {
     if (p.bot) p.socket.emit('room:stateUpdate', null); // bots read the game directly
     else if (sendState(p.socket, playerPayload(room, p, base))) more = true;
   }
-  if (room.hostSocket && room.hostSocket.connected && sendState(room.hostSocket, hostPayload(room, base))) more = true;
+  const host = room.hostSocket;
+  if (host && host.connected) {
+    // The game list is static: only the menu/gameover needs it, plus the first payload after a TV
+    // attaches (attachHost clears gamesSent with lastState). Gameplay updates skip ~3 KB.
+    const phase = roomPhase(room);
+    const includeGames = phase === 'lobby' || phase === 'gameover' || !(host.data && host.data.gamesSent);
+    if (includeGames && host.data) host.data.gamesSent = true;
+    if (sendState(host, hostPayload(room, base, includeGames))) more = true;
+  }
   if (more) broadcast(room); // the rest of the pictures in the next update
   saveRooms();
 }
@@ -383,21 +400,33 @@ function baseState(room) {
   };
 }
 
-/** What the TV gets. @param {Room} room @param {ReturnType<typeof baseState>} [base] */
-function hostPayload(room, base = baseState(room)) {
-  return { ...base, gameState: room.game ? room.game.hostGameState() : {}, canSkip: !!(room.game && room.game.timerFn),
+/** What the TV gets. The full shape (including availableGames) is the default for debug views,
+ * tests and snapshots; the live flush passes includeGames=false during gameplay. @param {Room} room
+ * @param {ReturnType<typeof baseState>} [base] @param {boolean} [includeGames] */
+function hostPayload(room, base = baseState(room), includeGames = true) {
+  const payload = { ...base, gameState: room.game ? room.game.hostGameState() : {}, canSkip: !!(room.game && room.game.timerFn),
     queued: room.queue ? [...room.queue.values()].map((q) => String(q.msg.nickname || '').trim().slice(0, 16)) : [] };
+  if (includeGames) return payload;
+  const { availableGames: _games, ...withoutGames } = payload;
+  return withoutGames;
 }
 
 /** What one phone gets — only its own private view. @param {Room} room @param {Player} p @param {ReturnType<typeof baseState>} [base] */
 function playerPayload(room, p, base = baseState(room)) {
   const view = room.game ? room.game.playerView(p.id) : { gameState: {}, you: {} };
-  // Phones never show the game list (only the TV does): leaving it out halves every phone update.
-  const { availableGames: _games, ...shared } = base;
+  // Phones never show the game list (only the TV does) or other players' scores/connection/team:
+  // the slim roster + own details in `you` keep updates small and stop host-only changes resending.
+  const { availableGames: _games, players: _players, pace: basePace, ...shared } = base;
+  // With no pace UI on screen (lobby / gameover), the vote threshold is noise — its changes when
+  // someone connects or leaves would resend every phone for a button nobody shows.
+  const pace = basePace.allowed.length ? basePace : { allowed: [], need: 0, counts: { ready: 0, hurry: 0, skipq: 0, wrap: 0 } };
   return {
     ...shared,
+    players: phonePlayers(room),
+    pace,
     gameState: view.gameState,
-    you: { playerId: p.id, nickname: p.nickname, shy: !!p.shy, rated: !!(room.rated && room.rated.has(p.id)), paceVotes: /** @type {('ready' | 'hurry' | 'skipq' | 'wrap')[]} */ (['ready', 'hurry', 'skipq', 'wrap']).filter((k) => room.pace[k].has(p.id)), ...view.you },
+    you: { playerId: p.id, nickname: p.nickname, shy: !!p.shy, rated: !!(room.rated && room.rated.has(p.id)), score: p.score, team: room.settings.teams ? p.team || null : null,
+      paceVotes: /** @type {('ready' | 'hurry' | 'skipq' | 'wrap')[]} */ (['ready', 'hurry', 'skipq', 'wrap']).filter((k) => room.pace[k].has(p.id)), ...view.you },
   };
 }
 
@@ -699,6 +728,7 @@ function attachHost(room, socket) {
   if (room.night && !room.game) nightNext(room);
   socket.data.lastState = null;
   socket.data.images = null;
+  socket.data.gamesSent = false;
   broadcast(room);
 }
 
@@ -722,7 +752,7 @@ function attachPlayer(room, p, socket) {
     playerId: p.id,
     token: p.token,
     nickname: p.nickname,
-    roomState: { code: room.code, phase: roomPhase(room), players: playersSummary(room) },
+    roomState: { code: room.code, phase: roomPhase(room), players: phonePlayers(room) },
   });
   broadcast(room);
 }

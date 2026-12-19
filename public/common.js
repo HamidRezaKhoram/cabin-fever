@@ -72,27 +72,38 @@ window.Rumpus = /** @type {RumpusNS} */ (/** @type {unknown} */ (Object.assign(w
   function isMuted() { return muted; }
 
   // Countdown helper: updates every element matching selector with seconds left.
-  /** @type {number | null} */
-  let cdTimer = null;
+  /** The countdown that is running (or just finished) — the same endsAt + selector on a re-render is a
+   * no-op: no new interval, no cleared/re-set timer, just the text refreshed if morph replaced it.
+   * @type {{ endsAt: number, selector: string, onTick?: (left: number) => void, timer: number | null, done: boolean, last: number | null } | null} */
+  let cd = null;
   /** @param {number | null | undefined} endsAt @param {string} selector @param {(left: number) => void} [onTick] */
   function countdown(endsAt, selector, onTick) {
-    if (cdTimer) clearInterval(cdTimer);
-    cdTimer = null;
+    if (endsAt && cd && cd.endsAt === endsAt && cd.selector === selector) {
+      cd.onTick = onTick;
+      const left = Math.max(0, Math.ceil((endsAt - time.now()) / 1000));
+      document.querySelectorAll(selector).forEach((e) => { e.textContent = left + 's'; e.classList.toggle('urgent', left <= 5); });
+      return;
+    }
+    if (cd && cd.timer != null) clearInterval(cd.timer);
+    cd = null;
     const els = () => document.querySelectorAll(selector);
     // No clock on this screen: say so once (the TV's hurry music stayed on into a timerless scoreboard).
     if (!endsAt) { els().forEach((e) => { e.textContent = ''; }); if (onTick) onTick(0); return; }
-    /** @type {number | null} */
-    let last = null;
+    const st = { endsAt, selector, onTick, timer: /** @type {number | null} */ (null), done: false, last: /** @type {number | null} */ (null) };
+    cd = st;
     const tick = () => {
       // Server time (a phone whose clock is a few seconds off still shows the right countdown).
       const left = Math.max(0, Math.ceil((endsAt - time.now()) / 1000));
       els().forEach((e) => { e.textContent = left + 's'; e.classList.toggle('urgent', left <= 5); });
-      if (left !== last && onTick) onTick(left);
-      last = left;
-      if (left <= 0) { if (cdTimer) clearInterval(cdTimer); cdTimer = null; }
+      if (left !== st.last && st.onTick) st.onTick(left);
+      st.last = left;
+      if (left <= 0) {
+        st.done = true;
+        if (st.timer != null) { clearInterval(st.timer); st.timer = null; }
+      }
     };
-    cdTimer = setInterval(tick, 250);
     tick();
+    if (!st.done) st.timer = setInterval(tick, 250);
   }
 
   // Avatar <img> for a nickname, looked up in the latest room state.
@@ -140,9 +151,11 @@ window.Rumpus = /** @type {RumpusNS} */ (/** @type {unknown} */ (Object.assign(w
 
   // Update `target`'s children to match `html` in place: unchanged nodes are
   // kept, so running CSS animations don't restart (no stutter/flicker) and
-  // focused inputs keep what the user typed.
-  /** @param {Element} target @param {string} html */
+  // focused inputs keep what the user typed. `html` may be a parsed Node
+  // (DocumentFragment) when the caller already parsed it (controlsOf).
+  /** @param {Element} target @param {string | Node} html */
   function morph(target, html) {
+    if (typeof html !== 'string') { morphChildren(target, html); return; }
     const tpl = document.createElement('template');
     tpl.innerHTML = html;
     morphChildren(target, tpl.content);

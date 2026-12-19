@@ -40,12 +40,17 @@ const leaveBtn = /** @type {HTMLElement} */ (document.getElementById('leave-btn'
 const reactBar = /** @type {HTMLElement} */ (document.getElementById('react-bar'));
 // The page keeps room under the fixed emoji bar for its real height (two rows on a narrow phone).
 let lastReactH = -1;
+/** @type {boolean | null} */
+let lastReactHidden = null;
 const fitReactRoom = () => {
+  lastReactHidden = reactBar.hidden;
   const h = reactBar.hidden ? 0 : reactBar.offsetHeight;
   if (h === lastReactH) return;
   lastReactH = h;
   document.body.style.setProperty('--react-h', `${h}px`);
 };
+/** Render-time call: measure only when the bar appeared/disappeared (the observers catch resizes). */
+const syncReactRoom = () => { if (lastReactHidden !== reactBar.hidden) fitReactRoom(); };
 if (typeof ResizeObserver === 'function') new ResizeObserver(fitReactRoom).observe(reactBar);
 new MutationObserver(fitReactRoom).observe(reactBar, { attributes: true, attributeFilter: ['hidden'] });
 fitReactRoom();
@@ -203,6 +208,8 @@ let mySeat = null;
 let state = null;
 /** @type {string | null} */
 let lastHtml = null;
+/** The header line as last drawn (only touch meTag when it changes). */
+let lastMeTag = '';
 /** @type {(() => void)[]} */
 let cleanups = [];
 let ended = false;
@@ -547,7 +554,7 @@ socket.on('player:joined', (/** @type {any} */ msg) => {
   gameView.hidden = false;
   leaveBtn.hidden = false;
   reactBar.hidden = false;
-  fitReactRoom();
+  syncReactRoom();
   syncTyping();
   if (!sameSeat) lastHtml = null;
 });
@@ -594,7 +601,7 @@ function showJoin() {
   joinView.hidden = false;
   gameView.hidden = true;
   leaveBtn.hidden = true;
-  fitReactRoom();
+  syncReactRoom();
   syncTyping();
 }
 
@@ -609,12 +616,14 @@ function showMessage(/** @type {any} */ html) {
   leaveBtn.hidden = true;
   reactBar.hidden = true;
   lastHtml = null;
-  fitReactRoom();
+  syncReactRoom();
   syncTyping();
 }
 
 function myScore() {
   if (!state || !me) return 0;
+  // New payloads: the phone's own score in `you`; older snapshots/servers keep it on the roster.
+  if (state.you && typeof state.you.score === 'number') return state.you.score;
   const myId = me.playerId;
   const p = state.players.find((/** @type {any} */ x) => x.id === myId);
   return p ? p.score : 0;
@@ -797,7 +806,8 @@ function render() {
   const g = state.gameState || {};
   const you = state.you || {};
   window.Rumpus.setState(state);
-  meTag.innerHTML = `${meAvatar('avatar tiny')} ${esc(you.nickname || '')} · ${myScore()} pts`;
+  const tagHtml = `${meAvatar('avatar tiny')} ${esc(you.nickname || '')} · ${myScore()} pts`;
+  if (tagHtml !== lastMeTag) { lastMeTag = tagHtml; meTag.innerHTML = tagHtml; }
 
   if (state.phase === 'closed') {
     return;
@@ -823,7 +833,9 @@ function render() {
       </div>
       ${you.shy ? '<p class="hint shy-note">You\'re left out of votes &amp; notes about people. Tap again to join in.</p>' : ''}
       ${state.settings && state.settings.teams ? (() => {
-        const mineTeam = (state.players.find((/** @type {any} */ p) => p.id === myId) || {}).team;
+        // New payloads put our own team in `you`; older snapshots keep it on the roster.
+        const own = state.players.find((/** @type {any} */ p) => p.id === myId) || {};
+        const mineTeam = you.team !== undefined ? you.team : own.team;
         const other = mineTeam === 'red' ? 'blue' : 'red';
         return `<p class="team-badge team-${mineTeam}">You're on ${mineTeam === 'red' ? '🔴 RED' : '🔵 BLUE'}</p>
           <button class="ghost-btn" data-team="${other}">Switch to ${other === 'red' ? '🔴 Red' : '🔵 Blue'}</button>`;
@@ -862,17 +874,21 @@ function render() {
   // buttons with no listener (a tap that does nothing). Then the screen is rebuilt and bound again —
   // keeping what was typed — instead of patched.
   const sameScreen = !screenChanged && lastHtml !== null;
-  const sig = htmlChanged ? controlsOf(html) : lastControls;
-  if (htmlChanged && sameScreen && sig === lastControls) {
-    morph(gameView, html);
+  // Parse the changed HTML once: controlsOf reads it and morph/rebuild reuses the same fragment.
+  /** @type {DocumentFragment | null} */
+  const parsed = htmlChanged ? parseHtml(html) : null;
+  const sig = parsed ? controlsOf(parsed) : lastControls;
+  if (parsed && sameScreen && sig === lastControls) {
+    morph(gameView, parsed);
     lastHtml = html;
-  } else if (htmlChanged) {
+  } else if (parsed) {
     const kept = sameScreen ? keepInputs() : null;
     document.body.classList.remove('sending');
     lastScreenKey = screenKey;
     cleanups.forEach((fn) => fn());
     cleanups = [];
-    gameView.innerHTML = html;
+    gameView.textContent = '';
+    gameView.appendChild(parsed);
     if (!sameScreen) { gameView.classList.remove('enter'); void gameView.offsetWidth; gameView.classList.add('enter'); }
     const needsInput = gameView.querySelector('form, [data-send], #pad');
     // Buzz when it's your turn — only after the player has touched the page (browsers block it otherwise).
@@ -891,7 +907,7 @@ function render() {
   if (screenChanged) window.scrollTo(0, 0);
   if (screenChanged || htmlChanged) screenRev++;
   syncTyping();
-  fitReactRoom();
+  syncReactRoom();
   countdown(g.endsAt, '#phone-timer', (/** @type {number} */ left) => { if (left <= 0) renderStatus(); });
   if (state.phase !== 'lobby') lobbyMaker.hidden = true;
   renderPace();
@@ -903,11 +919,15 @@ function render() {
 let lastControls = '';
 const CONTROLS = 'button, input, select, textarea, form, canvas, details, [data-live], [id]';
 const LOOKS = /^(class|style|disabled|open|value|checked|selected|placeholder|title|alt|src|aria-.*)$/;
-/** @param {string} html */
-function controlsOf(html) {
+/** @param {string} html @returns {DocumentFragment} */
+function parseHtml(html) {
   const tpl = document.createElement('template');
   tpl.innerHTML = html;
-  return [...tpl.content.querySelectorAll(CONTROLS)].map((el) => el.tagName + ' ' +
+  return tpl.content;
+}
+/** @param {DocumentFragment} content */
+function controlsOf(content) {
+  return [...content.querySelectorAll(CONTROLS)].map((el) => el.tagName + ' ' +
     [...el.attributes].filter((a) => !LOOKS.test(a.name)).map((a) => `${a.name}=${a.value}`).join(' ')).join('\n');
 }
 /** Remember what the player typed / opened on this screen; returns a function that puts it back
@@ -939,6 +959,10 @@ function keepInputs() {
 const statusLine = /** @type {HTMLElement} */ (document.getElementById('status-line'));
 /** @type {number | null} */
 let statusTimer = null;
+/** The endsAt the pending status timeout was set for (unchanged updates keep the same timer). */
+let statusTimerEndsAt = 0;
+let lastStatusHtml = '';
+let lastStatusKind = '';
 function renderStatus() {
   if (!state || !me || ended) { statusLine.hidden = true; return; }
   const g = state.gameState || {};
@@ -959,16 +983,26 @@ function renderStatus() {
   else if (/reveal|result|final|score|show/.test(ph)) text = '📺 Watch the TV';
   else { text = 'Waiting for the others…'; spin = true; }
   const html = (spin ? '<span class="spinner small" aria-hidden="true"></span>' : '') + esc(text);
-  if (statusLine.innerHTML !== html) statusLine.innerHTML = html;
-  statusLine.dataset.kind = myTurn ? 'turn' : 'wait';
+  if (html !== lastStatusHtml) { lastStatusHtml = html; statusLine.innerHTML = html; }
+  const kind = myTurn ? 'turn' : 'wait';
+  if (kind !== lastStatusKind) { lastStatusKind = kind; statusLine.dataset.kind = kind; }
   statusLine.hidden = false;
-  // Re-check once the timer runs out (no update may come while the TV finishes up).
-  if (statusTimer) clearTimeout(statusTimer);
-  statusTimer = g.endsAt && g.endsAt > now ? window.setTimeout(renderStatus, g.endsAt - now + 700) : null;
+  // Re-check once the timer runs out (no update may come while the TV finishes up). An update for
+  // the same clock leaves the pending timeout alone instead of clearing and creating it again.
+  const endsAt = g.endsAt && g.endsAt > now ? g.endsAt : 0;
+  if (!endsAt) {
+    if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
+    statusTimerEndsAt = 0;
+  } else if (endsAt !== statusTimerEndsAt || !statusTimer) {
+    if (statusTimer) clearTimeout(statusTimer);
+    statusTimerEndsAt = endsAt;
+    statusTimer = window.setTimeout(() => { statusTimer = null; statusTimerEndsAt = 0; renderStatus(); }, endsAt - now + 700);
+  }
 }
 
 // Majority-vote pace buttons: skip question / hurry up / next.
 const paceBar = /** @type {HTMLElement} */ (document.getElementById('pace-bar'));
+let lastPaceHtml = '';
 /** @type {Record<string, { label: string, done: string }>} */
 const PACE = {
   skipq: { label: '🔄 Skip this question', done: 'Voted to skip' },
@@ -986,7 +1020,7 @@ function renderPace() {
   const html = show.map((/** @type {any} */ k) => `<button class="pace-btn ${mine.includes(k) ? 'on' : ''}" data-pace="${k}" ${mine.includes(k) ? 'disabled' : ''}>
       ${mine.includes(k) ? '✓ ' + PACE[k].done : PACE[k].label} <small>${pc.counts[k] || 0}/${pc.need}</small></button>`).join('');
   paceBar.hidden = false;
-  morph(paceBar, html);
+  if (html !== lastPaceHtml) { lastPaceHtml = html; morph(paceBar, html); }
 }
 paceBar.addEventListener('click', (e) => {
   const b = hit(e.target, '[data-pace]');
