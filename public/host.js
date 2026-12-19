@@ -65,11 +65,10 @@ let sidebarTimer = null;
 let rosterKey = '';
 /** The in-game buttons (#controls) as last drawn: redrawn only when they change. */
 let controlsHtml = '';
-/** Last sidebar HTML drawn: unchanged updates skip the morph (and its layout work). */
+/** The sidebar team bar / player list HTML as last drawn (skip identical morphs). */
 let teamBarHtml = '';
 let playerListHtml = '';
-/** Last full phase-view HTML drawn (wipe path included): unchanged updates skip morph and the fit. */
-/** @type {string | null} */
+/** Last full phase-view HTML drawn (wipe path included): skip identical morphs and the fit. @type {string | null} */
 let lastPhaseHtml = null;
 /** In a game the player strip is hidden; flash it for 5 s when someone joins, leaves or reconnects. */
 function peekSidebar() {
@@ -263,6 +262,7 @@ socket.on('host:roomCreated', (/** @type {any} */ msg) => {
 let replaced = false;
 socket.on('host:replaced', () => {
   replaced = true;
+  lastPhaseHtml = null;
   phaseView.innerHTML = '<h1>This room was opened on another screen.</h1><p>Reload to start a new room here.</p>';
 });
 socket.on('room:stateUpdate', (/** @type {any} */ msg) => { rememberGames(msg); state = msg; window.Rumpus.setState(msg); render(); });
@@ -387,9 +387,7 @@ document.addEventListener('click', (e) => {
     else if (act.dataset.act === 'lineup-del') lineup.splice(Number(act.dataset.i), 1);
     else lineup = [];
     sfx.pop();
-    render();
-    const card = /** @type {HTMLElement | null} */ (document.querySelector(`.game-pick[data-game-id="${pickedId}"]`));
-    if (card) showDetail(card); // the button says what it does now
+    render(); // its detail line is rebuilt above too (the lineup button says what it does now)
     // With the remote, the focus stays where the press was: ＋ Add stays on ＋ Add; a ✕ goes to the ✕ that
     // took its place (or the one before it), then ▶ Play; Clear (nothing left) goes back to the picked cartridge.
     // (A plain '.lineup-play, .game-pick' query returned the first cartridge, and the wheel spun back to it.)
@@ -543,7 +541,7 @@ function computeAwards() {
 
 // --- rendering ----------------------------------------------------------------
 
-const T = '<span class="timer"></span>';
+const T = '<span class="timer" data-live></span>';
 // Each game's art is drawn at 4× its own pixel size, on its own colour theme.
 /** @type {Record<string, string>} */
 const ART_BG = {
@@ -651,7 +649,16 @@ function showDetail(card) {
   detailId = id;
   placeDetail(card);
   const el = /** @type {HTMLElement | null} */ (document.getElementById('game-detail'));
-  if (el) { el.innerHTML = detailHtml; el.style.setProperty('--art-bg', detailColour); el.classList.add('on'); }
+  if (el) {
+    // Only patch the description when its HTML really changed (hovering across cartridges or
+    // re-focusing the same one must not restart its controls' animations or lose their focus).
+    if (/** @type {any} */ (el).__detailHtml !== detailHtml) {
+      morph(el, detailHtml);
+      /** @type {any} */ (el).__detailHtml = detailHtml;
+    }
+    el.style.setProperty('--art-bg', detailColour);
+    el.classList.add('on');
+  }
 }
 /** The description box stays in one place (centred under the shelf); its pointer moves to the picked
  * cartridge (kept on the box's top edge). @param {HTMLElement} card */
@@ -662,6 +669,11 @@ function placeDetail(card) {
   const x = Math.max(24, Math.min(box.width - 24, c.left - box.left + c.width / 2));
   detailLeft = `--arrow-x:${Math.round(x)}px`;
   el.style.setProperty('--arrow-x', Math.round(x) + 'px');
+}
+/** Record the description HTML just drawn as part of gamePicker() (so showDetail can skip a no-op). */
+function syncDetailCache() {
+  const el = /** @type {HTMLElement | null} */ (document.getElementById('game-detail'));
+  if (el && /** @type {any} */ (el).__detailHtml !== detailHtml) /** @type {any} */ (el).__detailHtml = detailHtml;
 }
 document.addEventListener('focusin', (e) => {
   const card = e.target instanceof Element ? /** @type {HTMLElement | null} */ (e.target.closest('.game-pick')) : null;
@@ -850,7 +862,7 @@ function gamePicker(/** @type {any} */ label) {
   const lineupBar = `<div class="lineup-bar${lineup.length ? ' has-items' : ' empty'}${lineup.length > 4 ? ' many' : ''}">
           <span class="lineup-title">🎞 Lineup</span>
           ${lineup.length ? '' : `<span class="lineup-ghost" aria-hidden="true">${cartHtml('', '', 'mini')}</span><span class="lineup-hint">Pick games with ＋ Add to lineup</span>`}
-          <span class="lineup-items" data-size="${lineup.length <= 4 ? 'l' : lineup.length <= 6 ? 'm' : 's'}">${lineup.map((id, i) => { const gm = gameList().find((/** @type {any} */ x) => x.id === id); return `<span class="lineup-item"><b>${i + 1}</b>${cartHtml(id, gm ? gm.name : id, 'mini')}<button class="lineup-del" data-act="lineup-del" data-i="${i}" aria-label="Take ${esc(gm ? gm.name : id)} out">✕</button></span>`; }).join('')}</span>
+          <span class="lineup-items" data-size="${lineup.length <= 4 ? 'l' : lineup.length <= 6 ? 'm' : 's'}">${lineup.map((id, i) => { const gm = gameList().find((/** @type {any} */ x) => x.id === id); return `<span class="lineup-item" data-key="${esc(id)}"><b>${i + 1}</b>${cartHtml(id, gm ? gm.name : id, 'mini')}<button class="lineup-del" data-act="lineup-del" data-i="${i}" aria-label="Take ${esc(gm ? gm.name : id)} out">✕</button></span>`; }).join('')}</span>
         </div>`;
   // Every menu button sits together in one group at the end of the command bar.
   const commands = `<div class="cmd-group">
@@ -922,7 +934,7 @@ function gamePicker(/** @type {any} */ label) {
       // An old-console cartridge: grey shell, grip ridges, a label with the art and the name. Nothing else.
       // Too few players: it looks like the others (no lock, no players-needed line; the user's call, Nov 13)
       // and a press says what it needs instead of starting.
-      return `<button class="game-pick cart" data-game-id="${esc(gm.id)}" data-blurb="${esc(gm.blurb)}"
+      return `<button class="game-pick cart" data-key="${esc(gm.id)}" data-game-id="${esc(gm.id)}" data-blurb="${esc(gm.blurb)}"
           data-min="Needs ${gm.minPlayers}+ players" ${locked ? 'aria-disabled="true"' : ''}
 >
         ${cartHtml(gm.id, gm.name)}
@@ -1023,13 +1035,13 @@ function renderSidebar(/** @type {any} */ phase) {
   const teamBar = /** @type {HTMLElement} */ (document.getElementById('team-bar'));
   if (ts) {
     const total = Math.max(1, ts.red + ts.blue);
-    teamBar.hidden = false;
     const teamHtml = `<div class="tb red" style="flex:${Math.max(0.15, ts.red / total)}">🔴 ${ts.red}</div><div class="tb blue" style="flex:${Math.max(0.15, ts.blue / total)}">${ts.blue} 🔵</div>`;
+    teamBar.hidden = false;
     if (teamHtml !== teamBarHtml) { teamBarHtml = teamHtml; morph(teamBar, teamHtml); }
   } else teamBar.hidden = true;
   const listHtml = sorted.map((/** @type {any} */ p, /** @type {any} */ i) => {
     const cls = [!p.connected && 'offline', i === 0 && p.score > 0 && phase !== 'lobby' && 'leader'].filter(Boolean).join(' ');
-    return `<li data-id="${esc(p.id)}" class="${cls}${p.team ? ' team-' + p.team : ''}">${playerImg(p)}` +
+    return `<li data-id="${esc(p.id)}" data-key="${esc(p.id)}" class="${cls}${p.team ? ' team-' + p.team : ''}">${playerImg(p)}` +
       `<span class="pname">${esc(p.nickname)}${p.connected ? '' : ' <small>(zzz)</small>'}${p.net === 'relay' ? ' <small title="Connected through the internet (slower)">🌐</small>' : ''}${p.shy ? ' <small class="shy" title="Left out of votes and notes about people">🙈</small>' : ''}</span>` +
       `<span class="pscore">${p.score}</span><button class="kick" data-kick="${esc(p.id)}" title="Kick ${esc(p.nickname)}">✕</button></li>`;
   }).join('');
@@ -1256,6 +1268,7 @@ function render() {
         try {
           phaseView.innerHTML = pendingHtml || '';
           lastPhaseHtml = pendingHtml || '';
+          syncDetailCache();
           phaseView.dataset.phase = pendingPhase; // what's on screen (the lab waits for it)
           // The countdown's text first, then the fit: fitted with the timer still empty (a line on its
           // own, e.g. Telephone's), the screen grew by that line right after and overflowed the stage.
@@ -1275,7 +1288,9 @@ function render() {
     const phaseHtmlChanged = html !== lastPhaseHtml;
     if (phaseHtmlChanged) lastPhaseHtml = html;
     phaseView.dataset.phase = phase;
-    if (phaseHtmlChanged) morph(phaseView, html); // small updates (counts, votes) without restarting animations
+    // Small updates (counts, votes) without restarting animations; an identical screen is left alone.
+    if (phaseHtmlChanged) morph(phaseView, html);
+    syncDetailCache();
     countdown(g.endsAt, '.timer', tick); // (before the fit, as above: morph may have emptied the timer)
     if (phaseHtmlChanged) layoutStage();
   }

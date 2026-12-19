@@ -382,8 +382,20 @@ test('TV: the countdown is filled in before the screen is fitted (Telephone over
   const src = fs.readFileSync('public/host.js', 'utf8');
   const wipe = src.slice(src.indexOf('phaseView.innerHTML = pendingHtml'), src.indexOf('keepFocus(wipeFocus)'));
   assert.ok(wipe.indexOf("countdown(") >= 0 && wipe.indexOf("countdown(") < wipe.indexOf('layoutStage(true)'), 'new screen: countdown, then fit');
-  const morphed = src.slice(src.indexOf('morph(phaseView, html);'), src.indexOf('updateTimerBar(inGame'));
-  assert.ok(morphed.indexOf('countdown(') >= 0 && morphed.indexOf('countdown(') < morphed.indexOf('layoutStage()'), 'small update: countdown, then fit');
+  const morphed = src.slice(src.indexOf('phaseView.dataset.phase = phase;'), src.indexOf('updateTimerBar(inGame'));
+  assert.ok(src.includes('const phaseHtmlChanged = html !== lastPhaseHtml;') && morphed.indexOf('if (phaseHtmlChanged) morph(phaseView, html);') >= 0, 'small update: an identical screen skips the morph');
+  assert.ok(morphed.indexOf('morph(phaseView, html);') < morphed.indexOf('countdown(') && morphed.indexOf('countdown(') >= 0 && morphed.indexOf('countdown(') < morphed.indexOf('layoutStage()'), 'small update: morph, countdown, then fit');
+});
+
+test('DOM stability markers: live timers/feedback and local Storm checkboxes', () => {
+  const host = fs.readFileSync('public/host.js', 'utf8');
+  const games = fs.readFileSync('public/games.js', 'utf8');
+  assert.match(host, /const T = '<span class="timer" data-live><\/span>';/, 'TV timer span is data-live');
+  assert.match(games, /const T = '<span class="timer" data-live><\/span>';/, 'game TV timer span is data-live');
+  assert.match(games, /class="lc-fb" data-live/, 'Loon Call feedback is data-live');
+  assert.match(games, /id="st-fix" data-local/, 'Storm Fix It checkbox is data-local');
+  assert.match(games, /id="st-double" data-local/, 'Storm Double Trouble checkbox is data-local');
+  assert.match(host, /__detailHtml = detailHtml/, 'detail box cache exists');
 });
 
 test('Storm Watch: Second Wind spares one vote-down per chore, not every one (the storm could never come)', () => withGame('storm', 5, {}, ({ game }) => {

@@ -149,64 +149,248 @@ window.Rumpus = /** @type {RumpusNS} */ (/** @type {unknown} */ (Object.assign(w
       list.map((s) => `<li class="correct">${av(s.nickname)} ${esc(s.nickname)} ${signed(s.gained)}</li>`).join('') + '</ul>';
   }
 
+  /** Focus/caret/selection/scroll of the focused element inside `target` (to survive a forced replacement).
+   * @typedef {{ el: HTMLElement, steps: { key: string | null, index: number }[], id: string, tag: string,
+   *   value: string | null, checked: boolean | null,
+   *   sel: { start: number | null, end: number | null, direction: string | null },
+   *   scrollTop: number, scrollLeft: number }} FocusState */
+  /** Classes owned by pointer/hold/send feedback (not by the server's HTML): keep them across a morph so
+   * a redraw doesn't kill a live animation or feedback state. */
+  const EPHEMERAL_CLASSES = new Set(['tap', 'nope', 'sent', 'holding', 'peek', 'pop', 'hit']);
+  /** Boolean/value state a `data-local` element owns itself (the user's check/selection/value/open). */
+  const LOCAL_ATTRS = new Set(['value', 'checked', 'selected', 'open']);
+
   // Update `target`'s children to match `html` in place: unchanged nodes are
   // kept, so running CSS animations don't restart (no stutter/flicker) and
   // focused inputs keep what the user typed. `html` may be a parsed Node
   // (DocumentFragment) when the caller already parsed it (controlsOf).
   /** @param {Element} target @param {string | Node} html */
   function morph(target, html) {
-    if (typeof html !== 'string') { morphChildren(target, html); return; }
+    const focus = captureFocus(target);
+    if (typeof html !== 'string') {
+      morphChildren(target, html, false);
+      restoreFocus(target, focus);
+      return;
+    }
     const tpl = document.createElement('template');
     tpl.innerHTML = html;
-    morphChildren(target, tpl.content);
+    morphChildren(target, tpl.content, false);
+    restoreFocus(target, focus);
+  }
+  /** @param {Element} target @returns {FocusState | null} */
+  function captureFocus(target) {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !target.contains(active)) return null;
+    /** @type {{ key: string | null, index: number }[]} */
+    const steps = [];
+    for (let n = /** @type {Node | null} */ (active); n && n !== target; n = n.parentNode) {
+      const p = n.parentNode;
+      if (!p) break;
+      steps.unshift({
+        key: n.nodeType === 1 ? /** @type {Element} */ (n).getAttribute('data-key') : null,
+        index: [...p.childNodes].indexOf(/** @type {ChildNode} */ (n)),
+      });
+    }
+    /** @type {{ start: number | null, end: number | null, direction: string | null }} */
+    const sel = { start: null, end: null, direction: null };
+    try {
+      if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+        sel.start = active.selectionStart;
+        sel.end = active.selectionEnd;
+        sel.direction = active.selectionDirection;
+      }
+    } catch (e) { /* an input type without a text selection */ }
+    /** @type {string | null} */
+    let value = null;
+    /** @type {boolean | null} */
+    let checked = null;
+    if (active instanceof HTMLInputElement) {
+      if (active.type === 'checkbox' || active.type === 'radio') checked = active.checked;
+      else value = active.value;
+    } else if (active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement) {
+      value = active.value;
+    }
+    return {
+      el: active, steps, id: active.id, tag: active.tagName, value, checked, sel,
+      scrollTop: active.scrollTop, scrollLeft: active.scrollLeft,
+    };
+  }
+  /** Find the new node for a replaced focused node: by id, else by its keyed/index path. @param {Element} target @param {FocusState} f @returns {Element | null} */
+  function focusTarget(target, f) {
+    if (f.id) {
+      const byId = target.ownerDocument.getElementById(f.id);
+      if (byId && target.contains(byId)) return byId;
+    }
+    /** @type {Node | null} */
+    let cur = target;
+    for (const st of f.steps) {
+      if (!cur) return null;
+      /** @type {Node | null} */
+      let next = null;
+      if (st.key != null) {
+        for (const c of cur.childNodes) if (c.nodeType === 1 && /** @type {Element} */ (c).getAttribute('data-key') === st.key) { next = c; break; }
+      }
+      if (!next) next = cur.childNodes[st.index] || null;
+      cur = next;
+    }
+    return cur && cur.nodeType === 1 ? /** @type {Element} */ (cur) : null;
+  }
+  /** @param {Element} target @param {FocusState | null} f */
+  function restoreFocus(target, f) {
+    if (!f) return;
+    const replaced = !f.el.isConnected;
+    const box = replaced ? focusTarget(target, f) : f.el;
+    if (!(box instanceof HTMLElement)) return;
+    const stillFocused = !replaced && document.activeElement === box;
+    if (!stillFocused) {
+      try { box.focus({ preventScroll: true }); } catch (e) { /* not focusable */ }
+    }
+    if (stillFocused) return;
+    if (replaced) {
+      const value = f.value;
+      if (value !== null && (box instanceof HTMLInputElement || box instanceof HTMLTextAreaElement || box instanceof HTMLSelectElement)) {
+        if (!(box instanceof HTMLInputElement && (box.type === 'checkbox' || box.type === 'radio'))) {
+          try { box.value = value; } catch (e) { /* a file input can't take a programmatic value */ }
+        }
+      }
+      const checked = f.checked;
+      if (checked !== null && box instanceof HTMLInputElement) box.checked = checked;
+    }
+    const start = f.sel.start, end = f.sel.end;
+    try {
+      if (start !== null && end !== null && (box instanceof HTMLInputElement || box instanceof HTMLTextAreaElement)) {
+        box.setSelectionRange(start, end, /** @type {'forward' | 'backward' | 'none' | undefined} */ (f.sel.direction || undefined));
+      }
+    } catch (e) { /* an input type without a text selection */ }
+    if (f.scrollTop || f.scrollLeft) { box.scrollTop = f.scrollTop; box.scrollLeft = f.scrollLeft; }
+  }
+  /** Server classes plus any transient feedback classes still on the old node. @param {Element} ex @param {Element} ey */
+  function mergedClass(ex, ey) {
+    const server = ey.getAttribute('class');
+    const serverTokens = server == null ? [] : server.split(/\s+/).filter(Boolean);
+    const tokens = [...serverTokens];
+    const old = (ex.getAttribute('class') || '').split(/\s+/).filter(Boolean);
+    for (const t of old) if (EPHEMERAL_CLASSES.has(t) && !tokens.includes(t)) tokens.push(t);
+    return tokens.length ? tokens.join(' ') : null;
+  }
+  /** Replace a mismatched node, carrying the layout-owned text fit across it. @param {Node} x @param {Node} y */
+  function replaceNode(x, y) {
+    if (x instanceof HTMLElement && y instanceof HTMLElement) {
+      const fit = x.getAttribute('data-fit');
+      if (fit !== null && !y.hasAttribute('data-fit')) y.setAttribute('data-fit', fit);
+      if (x.style.fontSize && !y.style.fontSize) y.style.fontSize = x.style.fontSize;
+    }
+    if (x.parentNode) x.parentNode.replaceChild(y, x);
   }
   /** Children are matched by position, except elements with a `data-key`: those are matched by key
    * (moved, not rebuilt), so a list that drops its first item keeps the rest animating.
-   * @param {Node} a @param {Node} b */
-  function morphChildren(a, b) {
+   * Moves restart CSS animations, so obsolete children are removed first and a survivor already at its
+   * target position is never passed to insertBefore.
+   * `data-live` nodes keep their children, classes, attributes and local data. `data-local` nodes own
+   * their checked/selected/value/open state. `<details open>` stays open unless the new HTML sets it.
+   * @param {Node} a @param {Node} b @param {boolean} local */
+  function morphChildren(a, b, local) {
     const bn = [...b.childNodes];
-    // Keyed children that are gone go first, so the survivors don't all have to move past them
-    // (moving a node restarts its CSS animation).
-    const wanted = new Set(bn.filter((n) => n.nodeType === 1 && /** @type {Element} */ (n).hasAttribute('data-key')).map((n) => /** @type {Element} */ (n).getAttribute('data-key')));
-    for (const c of [...(/** @type {Element} */ (a).children || [])]) if (c.hasAttribute('data-key') && !wanted.has(c.getAttribute('data-key'))) c.remove();
-    /** old keyed nodes already matched (two children with the same key each get their own node) */
-    const used = new Set();
+    /** @type {Map<string, Element[]>} */
+    const keyed = new Map();
+    /** @type {Element[]} */
+    const oldKeyed = [];
+    for (const c of a.childNodes) {
+      if (c.nodeType !== 1) continue;
+      const el = /** @type {Element} */ (c);
+      if (!el.hasAttribute('data-key')) continue;
+      oldKeyed.push(el);
+      const k = el.getAttribute('data-key');
+      if (k == null) continue;
+      const list = keyed.get(k);
+      if (list) list.push(el); else keyed.set(k, [el]);
+    }
+    /** @type {Set<string>} */
+    const wantedKeys = new Set();
+    for (const n of bn) if (n.nodeType === 1) {
+      const k = /** @type {Element} */ (n).getAttribute('data-key');
+      if (k != null) wantedKeys.add(k);
+    }
+    // Keyed children that are gone go first, so the survivors don't all have to move past them.
+    for (const c of oldKeyed) {
+      const k = c.getAttribute('data-key');
+      if (k == null || !wantedKeys.has(k)) c.remove();
+    }
+    const oldChildren = [...a.childNodes];
+    /** @type {Set<Node>} */
+    const usedOld = new Set();
+    /** @type {{ node: Node, y: Node }[]} */
+    const desired = [];
     for (let i = 0; i < bn.length; i++) {
-      const y = bn[i], x = a.childNodes[i];
+      const y = bn[i];
       const key = y.nodeType === 1 ? /** @type {Element} */ (y).getAttribute('data-key') : null;
       if (key != null) {
-        const m = [...(/** @type {Element} */ (a).children || [])].find((c) => c.getAttribute('data-key') === key && !used.has(c));
-        if (m) { used.add(m); if (m !== x) a.insertBefore(m, x || null); morphNode(m, y); } else { used.add(y); a.insertBefore(y, x || null); }
+        const q = keyed.get(key);
+        const m = q && q.length ? /** @type {Element} */ (q.shift()) : null;
+        if (m && !usedOld.has(m)) { usedOld.add(m); desired.push({ node: m, y }); } else desired.push({ node: y, y });
         continue;
       }
-      if (!x) a.appendChild(y);
+      const x = oldChildren[i];
       // An unkeyed node never takes over a keyed one (that would drop its key and rebuild it later).
-      else if (x.nodeType === 1 && /** @type {Element} */ (x).hasAttribute('data-key')) a.insertBefore(y, x);
-      else morphNode(x, y);
+      if (x && !usedOld.has(x) && !(x.nodeType === 1 && /** @type {Element} */ (x).hasAttribute('data-key'))) {
+        usedOld.add(x); desired.push({ node: x, y });
+      } else desired.push({ node: y, y });
     }
-    while (a.childNodes.length > bn.length) /** @type {ChildNode} */ (a.lastChild).remove();
+    // Remove obsolete nodes first: an obsolete unkeyed sibling in front of keyed survivors must not
+    // make the survivors move (moving one restarts its CSS animation).
+    for (const x of oldChildren) if (!usedOld.has(x)) x.remove();
+    /** @type {Node | null} */
+    let cursor = a.firstChild;
+    for (const { node, y } of desired) {
+      if (node === cursor) cursor = node.nextSibling;
+      else a.insertBefore(node, cursor);
+      if (node !== y) morphNode(node, y, local);
+    }
   }
-  /** @param {any} x @param {any} y nodes of the same position (checked by type below) */
-  function morphNode(x, y) {
-    if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) { x.replaceWith(y); return; }
+  /** @param {Node} x @param {Node} y @param {boolean} local */
+  function morphNode(x, y, local) {
+    if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) { replaceNode(x, y); return; }
     if (x.nodeType === 3 || x.nodeType === 8) {
-      if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue;
+      const tx = /** @type {CharacterData} */ (x), ty = /** @type {CharacterData} */ (y);
+      if (tx.nodeValue !== ty.nodeValue) tx.nodeValue = ty.nodeValue;
       return;
     }
     if (x.nodeType !== 1) return;
+    const ex = /** @type {Element} */ (x), ey = /** @type {Element} */ (y);
+    // data-live: the 30 fps clock or a game's bind() owns the children, classes, volatile attributes,
+    // local data and form state — leave the node completely to them (server HTML must not strip them).
+    if (ex.hasAttribute('data-live')) return;
+    const nodeLocal = local || ex.hasAttribute('data-local') || ey.hasAttribute('data-local');
     // Text sized by fit() (data-fit + its inline font size) keeps that size: the layout code owns it,
     // not the HTML. Dropping it made every small update re-fit the whole TV screen (feel-plan.md).
-    const fitted = x.hasAttribute('data-fit') ? x.style.fontSize : '';
-    for (const at of [...x.attributes]) if (!y.hasAttribute(at.name) && !(fitted && (at.name === 'data-fit' || at.name === 'style'))) x.removeAttribute(at.name);
-    for (const at of [...y.attributes]) if (x.getAttribute(at.name) !== at.value) x.setAttribute(at.name, at.value);
-    if (fitted && !x.style.fontSize) x.style.fontSize = fitted;
+    const fitted = ex.hasAttribute('data-fit') ? /** @type {HTMLElement} */ (ex).style.fontSize : '';
+    for (const at of [...ex.attributes]) {
+      if (at.name === 'class' || ey.hasAttribute(at.name)) continue;
+      if (fitted && (at.name === 'data-fit' || at.name === 'style')) continue;
+      if (nodeLocal && LOCAL_ATTRS.has(at.name)) continue;
+      // A user-opened <details> stays open when the server's HTML doesn't mention `open`.
+      if (ex.nodeName === 'DETAILS' && at.name === 'open') continue;
+      ex.removeAttribute(at.name);
+    }
+    for (const at of [...ey.attributes]) {
+      if (at.name === 'class') continue;
+      if (nodeLocal && LOCAL_ATTRS.has(at.name)) continue;
+      if (ex.getAttribute(at.name) !== at.value) ex.setAttribute(at.name, at.value);
+    }
+    const nextClass = mergedClass(ex, ey);
+    if (nextClass == null) { if (ex.hasAttribute('class')) ex.removeAttribute('class'); }
+    else if (ex.getAttribute('class') !== nextClass) ex.setAttribute('class', nextClass);
+    if (fitted && !/** @type {HTMLElement} */ (ex).style.fontSize) /** @type {HTMLElement} */ (ex).style.fontSize = fitted;
     // Once the user has touched a control, its attributes no longer drive its live state:
-    // keep checkboxes and dropdown choices in step with what the server says.
-    if (x.nodeName === 'INPUT' && x.checked !== y.hasAttribute('checked') && (x.type === 'checkbox' || x.type === 'radio')) x.checked = y.hasAttribute('checked');
-    if (x.nodeName === 'OPTION' && x.selected !== y.hasAttribute('selected') && y.parentNode && y.parentNode.querySelector('option[selected]')) x.selected = y.hasAttribute('selected');
-    // data-live: the element's contents are driven by the 30 fps clock (beat meters) — leave them alone.
-    if (x.nodeName === 'CANVAS' || x.nodeName === 'TEXTAREA' || /** @type {Element} */ (x).hasAttribute('data-live')) return;
-    morphChildren(x, y);
+    // keep checkboxes and dropdown choices in step with what the server says (unless data-local).
+    if (!nodeLocal) {
+      const input = ex.nodeName === 'INPUT' ? /** @type {HTMLInputElement} */ (ex) : null;
+      if (input && input.checked !== ey.hasAttribute('checked') && (input.type === 'checkbox' || input.type === 'radio')) input.checked = ey.hasAttribute('checked');
+      const option = ex.nodeName === 'OPTION' ? /** @type {HTMLOptionElement} */ (ex) : null;
+      if (option && option.selected !== ey.hasAttribute('selected') && ey.parentNode && ey.parentNode.querySelector('option[selected]')) option.selected = ey.hasAttribute('selected');
+    }
+    if (ex.nodeName === 'CANVAS' || ex.nodeName === 'TEXTAREA' || ey.hasAttribute('data-live')) return;
+    morphChildren(ex, ey, nodeLocal);
   }
 
   // Fit-to-fill: grow text until it fills its box (up to maxLines / max size),

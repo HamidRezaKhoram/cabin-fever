@@ -74,6 +74,130 @@ const allPages = t.pages;
     await shot(tv, '02a-lobby-empty');
   });
 
+  await check('morph keeps live DOM stable: data-live/data-local, feedback classes, keyed lists, focus/caret/scroll and no-op patches', async () => {
+    const r = await tv.evaluate(() => {
+      const root = document.createElement('div');
+      root.id = 'morph-test-root';
+      root.style.cssText = 'position:fixed;left:0;top:0;opacity:0;pointer-events:none;width:80px;height:40px;overflow:hidden;';
+      document.body.appendChild(root);
+      try {
+        const morph = window.Rumpus.morph;
+        // data-live: clock/bind own children, classes, local data and attrs.
+        root.innerHTML = '<button data-live class="base hit" data-local-x="one">local</button>';
+        const live = root.firstElementChild;
+        live.classList.add('go');
+        live.dataset.hit = 'good';
+        morph(root, '<button data-live class="base" data-local-x="server"></button>');
+        const liveKept = {
+          node: root.firstElementChild === live,
+          cls: live.classList.contains('base') && live.classList.contains('hit') && live.classList.contains('go'),
+          attr: live.getAttribute('data-local-x') === 'one' && live.dataset.hit === 'good',
+          text: live.textContent === 'local',
+        };
+        // Transient feedback classes survive a redraw.
+        root.innerHTML = '<form><button class="vote-btn">Send</button></form>';
+        const btn = root.querySelector('button');
+        for (const c of ['tap', 'nope', 'sent', 'holding', 'peek', 'pop', 'hit']) btn.classList.add(c);
+        morph(root, '<form><button class="vote-btn">Send</button></form>');
+        const ephemeral = ['tap', 'nope', 'sent', 'holding', 'peek', 'pop', 'hit'].every((c) => btn.classList.contains(c)) && root.querySelector('button') === btn;
+        // data-local opts out of user-owned checkbox/select/open state; default server sync still works.
+        root.innerHTML = '<input type="checkbox" id="mtest-cb" data-local checked><select id="mtest-sel" data-local><option value="a" selected>A</option><option value="b">B</option></select><select id="mtest-s2"><option value="a">A</option><option value="b">B</option></select><details id="mtest-d"><summary>S</summary><p>P</p></details>';
+        const cb = root.querySelector('#mtest-cb');
+        cb.checked = false;
+        const sel = root.querySelector('#mtest-sel');
+        sel.value = 'b';
+        const s2 = root.querySelector('#mtest-s2');
+        s2.value = 'b';
+        const det = root.querySelector('#mtest-d');
+        det.open = true;
+        const summary = det.querySelector('summary');
+        morph(root, '<input type="checkbox" id="mtest-cb" data-local checked><select id="mtest-sel" data-local><option value="a" selected>A</option><option value="b">B</option></select><select id="mtest-s2"><option value="a" selected>A</option><option value="b">B</option></select><details id="mtest-d"><summary>S</summary><p>P</p></details>');
+        const local = {
+          cb: cb.checked === false,
+          sel: sel.value === 'b',
+          syncSel: s2.value === 'a',
+          detailsOpen: det.open === true,
+          detailsNodes: root.querySelector('#mtest-d') === det && root.querySelector('#mtest-d summary') === summary,
+        };
+        root.innerHTML = '<input type="checkbox" id="mtest-c2">';
+        const c2 = root.querySelector('#mtest-c2');
+        morph(root, '<input type="checkbox" id="mtest-c2" checked>');
+        const c2On = c2.checked === true;
+        morph(root, '<input type="checkbox" id="mtest-c2">');
+        const c2Off = c2.checked === false;
+        // Keyed reconcile: removing an obsolete unkeyed sibling first leaves keyed survivors in place.
+        root.innerHTML = '<i>obsolete</i><i data-key="a">A</i><i data-key="b">B</i>';
+        const ka = root.querySelector('[data-key="a"]'), kb = root.querySelector('[data-key="b"]');
+        const obs = new MutationObserver(() => {});
+        obs.observe(root, { childList: true });
+        morph(root, '<i data-key="a">A2</i><i data-key="b">B2</i>');
+        const records = obs.takeRecords();
+        const keyed = {
+          same: root.querySelector('[data-key="a"]') === ka && root.querySelector('[data-key="b"]') === kb,
+          order: [...root.children].map((c) => c.getAttribute('data-key')).join(','),
+          noAdded: records.every((m) => m.addedNodes.length === 0),
+          text: root.textContent === 'A2B2',
+        };
+        morph(root, '<i data-key="b">B2</i><i data-key="a">A2</i><i data-key="c">C</i>');
+        keyed.reorder = [...root.children].map((c) => c.getAttribute('data-key')).join(',') === 'b,a,c' && root.querySelector('[data-key="a"]') === ka;
+        obs.disconnect();
+        // A no-op identical morph touches nothing.
+        root.innerHTML = '<p data-key="x" class="c">hello <b>world</b></p>';
+        const obs2 = new MutationObserver(() => {});
+        obs2.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+        morph(root, '<p data-key="x" class="c">hello <b>world</b></p>');
+        const noopMutations = obs2.takeRecords().length;
+        obs2.disconnect();
+        // data-fit + its fitted font size follow a replacement node.
+        root.innerHTML = '<p data-fit="0.1,2" style="font-size:37px">fit</p>';
+        morph(root, '<div data-fit="0.1,2">fit</div>');
+        const fitEl = root.firstElementChild;
+        const fit = { tag: fitEl.tagName, attr: fitEl.getAttribute('data-fit'), size: fitEl.style.fontSize };
+        // Focus + value + selection direction + field scroll follow a focused node whose wrapper was replaced.
+        const lines = 'hello\nworld\nagain\nmore\nlines';
+        root.innerHTML = '<div><textarea name="text" style="height:18px">' + lines + '</textarea></div>';
+        const oldWrap = root.firstElementChild;
+        const oldTa = root.querySelector('textarea');
+        oldTa.value = lines;
+        oldTa.focus();
+        oldTa.setSelectionRange(2, 5, 'backward');
+        oldTa.scrollTop = 18;
+        morph(root, '<section><textarea name="text" style="height:18px">server</textarea></section>');
+        const newTa = root.querySelector('textarea');
+        const pathFocus = {
+          replaced: oldWrap !== root.firstElementChild && newTa !== oldTa,
+          focused: document.activeElement === newTa,
+          value: newTa.value === lines,
+          sel: newTa.selectionStart === 2 && newTa.selectionEnd === 5 && newTa.selectionDirection === 'backward',
+          scroll: newTa.scrollTop === 18,
+        };
+        // And by id when the replaced node has one.
+        root.innerHTML = '<input id="mtest-rep" value="old">';
+        const oldIn = root.querySelector('#mtest-rep');
+        oldIn.value = 'typed';
+        oldIn.focus();
+        oldIn.setSelectionRange(1, 4, 'backward');
+        morph(root, '<textarea id="mtest-rep"></textarea>');
+        const rep = root.querySelector('#mtest-rep');
+        const idFocus = document.activeElement === rep && rep.value === 'typed' && rep.selectionStart === 1 && rep.selectionEnd === 4 && rep.selectionDirection === 'backward';
+        return { liveKept, ephemeral, local, c2: [c2On, c2Off], keyed, noopMutations, fit, pathFocus, idFocus, hadDetails: !!summary };
+      } finally {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        root.remove();
+      }
+    });
+    assert.deepStrictEqual(r.liveKept, { node: true, cls: true, attr: true, text: true }, 'data-live keeps local children/classes/attrs');
+    assert.strictEqual(r.ephemeral, true, 'transient feedback classes survive a morph');
+    assert.deepStrictEqual(r.local, { cb: true, sel: true, syncSel: true, detailsOpen: true, detailsNodes: true }, 'data-local opts out; server sync and details open still work');
+    assert.deepStrictEqual(r.c2, [true, true], 'server-driven checkbox sync still works on the TV');
+    assert.deepStrictEqual(r.keyed, { same: true, order: 'a,b', noAdded: true, text: true, reorder: true }, 'keyed survivors are neither rebuilt nor moved when only obsolete siblings go');
+    assert.strictEqual(r.noopMutations, 0, 'an identical morph does not touch the DOM');
+    assert.deepStrictEqual(r.fit, { tag: 'DIV', attr: '0.1,2', size: '37px' }, 'data-fit and font size carry across replacement');
+    assert.deepStrictEqual(r.pathFocus, { replaced: true, focused: true, value: true, sel: true, scroll: true }, 'focus, caret, selection direction, value and scroll survive a replaced wrapper');
+    assert.strictEqual(r.idFocus, true, 'focus/caret transfer by id across a replaced node');
+    assert.strictEqual(r.hadDetails, true);
+  });
+
   await check('TV remote: OK starts, arrows move a big focus ring between controls by direction, OK presses', async () => {
     // A TV browser has a remote, not a mouse (docs/future-features/feel-plan.md, M7). Own browser
     // context: its own room, so the main TV above is untouched.
@@ -139,6 +263,22 @@ const allPages = t.pages;
     await tv.waitForFunction(() => /Lakeside Quiz/.test((document.getElementById('game-detail') || { textContent: '' }).textContent || ''));
     const blurb = await tv.getAttribute('.game-pick[data-game-id="trivia"]', 'data-blurb');
     assert.ok(blurb && (await tv.textContent('#game-detail') || '').includes(blurb.slice(0, 20)), 'the full description, not a cut-off one');
+    // The description box morphs in place: changing cartridge keeps its nodes (and any focused control in it).
+    await tv.evaluate(() => {
+      /** @type {any} */ (window).__detailNodes = {
+        name: document.querySelector('#game-detail .detail-name'),
+        add: document.querySelector('#game-detail .lineup-add'),
+      };
+    });
+    await tv.focus('.game-pick[data-game-id="looncall"]');
+    await tv.waitForFunction(() => /Loon/.test((document.getElementById('game-detail') || { textContent: '' }).textContent || ''));
+    await tv.focus('.game-pick[data-game-id="trivia"]');
+    await tv.waitForFunction(() => /Lakeside Quiz/.test((document.getElementById('game-detail') || { textContent: '' }).textContent || ''));
+    const sameDetail = await tv.evaluate(() => {
+      const n = /** @type {any} */ (window).__detailNodes;
+      return document.querySelector('#game-detail .detail-name') === n.name && document.querySelector('#game-detail .lineup-add') === n.add;
+    });
+    assert.strictEqual(sameDetail, true, 'the description box keeps its nodes across cartridge changes');
   });
 
   await check('each game has its own rounds and timer beside its description (⚙ Settings is the default)', async () => {
@@ -374,6 +514,7 @@ const allPages = t.pages;
       phones.push(p);
     }
     await tv.waitForFunction(() => document.querySelectorAll('#player-list li').length === 3);
+    assert.ok(await tv.evaluate(() => [...document.querySelectorAll('#player-list li')].every((li) => li.getAttribute('data-key') === li.getAttribute('data-id'))), 'player rows are keyed by player id');
     const avatars = await tv.$$eval('.lobby-crew img', (els) => els.map((e) => e.src));
     assert.strictEqual(avatars.length, 3);
     const looks = await tv.evaluate(() => (window.__lastPlayers = null, [...document.querySelectorAll('.lobby-crew img')].length));
@@ -488,10 +629,14 @@ const allPages = t.pages;
     const next = /** @type {{ x: number, y: number, width: number, height: number }} */ (await (await tv.$('.shelf .game-pick:nth-child(2)')).boundingBox());
     await tv.mouse.move(next.x + next.width / 2, next.y + next.height / 2); // (not hover(): it would scroll the shelf itself)
     await tv.waitForFunction(() => /** @type {HTMLElement} */ (document.querySelector('#game-detail .lineup-add')).dataset.id === /** @type {HTMLElement} */ (document.querySelector('.shelf .game-pick:nth-child(2)')).dataset.gameId);
-    await tv.evaluate(() => new Function('return socket')().emit('host:settings', { timerScale: 1.5 }));
+    await tv.evaluate(() => {
+      /** @type {any} */ (window).__plFirst = document.querySelector('#player-list li');
+      new Function('return socket')().emit('host:settings', { timerScale: 1.5 });
+    });
     await tv.waitForFunction(() => /** @type {HTMLSelectElement} */ (document.getElementById('set-timer')).value === '1.5');
     await tv.evaluate(() => new Function('return socket')().emit('host:settings', { timerScale: 1 }));
     await tv.waitForFunction(() => /** @type {HTMLSelectElement} */ (document.getElementById('set-timer')).value === '1');
+    assert.strictEqual(await tv.evaluate(() => document.querySelector('#player-list li') === /** @type {any} */ (window).__plFirst), true, 'player rows are the same elements after a settings redraw');
     assert.ok(Math.abs(await tv.$eval('.shelf', (s) => s.scrollLeft) - left) < 2, 'the shelf stayed where it was');
     await tv.mouse.move(5, 5);
     // ⚙ Settings: the arrows stay inside the box while it's open.
@@ -662,7 +807,8 @@ const allPages = t.pages;
     const beforeOther = await phones[1].evaluate(() => {
       const field = /** @type {HTMLInputElement} */ (document.querySelector('.text-form input'));
       const bar = /** @type {HTMLElement} */ (document.getElementById('react-bar'));
-      field.focus(); field.setSelectionRange(4, 4);
+      field.focus(); field.setSelectionRange(2, 6, 'backward');
+      /** @type {any} */ (window).__typedField = field;
       return { scroll: scrollY, h: bar.offsetHeight };
     });
     await phones[0].fill('.text-form input', 'banana');
@@ -673,15 +819,17 @@ const allPages = t.pages;
       const field = /** @type {HTMLInputElement} */ (document.activeElement);
       const bar = /** @type {HTMLElement} */ (document.getElementById('react-bar'));
       return {
-        isField: field && field.matches('.text-form input'), value: field && field.value, caret: field && field.selectionStart,
+        isField: field && field.matches('.text-form input'), value: field && field.value,
+        sameNode: field === /** @type {any} */ (window).__typedField && document.querySelector('.text-form input') === /** @type {any} */ (window).__typedField,
+        sel: field ? [field.selectionStart, field.selectionEnd, field.selectionDirection] : null,
         scroll: scrollY, typing: document.body.classList.contains('typing'), barVis: getComputedStyle(bar).visibility,
         barH: bar.offsetHeight, reactH: parseFloat(getComputedStyle(document.body).getPropertyValue('--react-h') || '0'),
       };
     });
     assert.deepStrictEqual(
-      { isField: focused.isField, value: focused.value, caret: focused.caret, scroll: focused.scroll, typing: focused.typing, barVis: focused.barVis, barH: focused.barH },
-      { isField: true, value: 'half-typed', caret: 4, scroll: beforeOther.scroll, typing: true, barVis: 'hidden', barH: beforeOther.h },
-      'another player\'s submit keeps focus, caret, scroll and the stable hidden reaction bar',
+      { isField: focused.isField, value: focused.value, sameNode: focused.sameNode, sel: focused.sel, scroll: focused.scroll, typing: focused.typing, barVis: focused.barVis, barH: focused.barH },
+      { isField: true, value: 'half-typed', sameNode: true, sel: [2, 6, 'backward'], scroll: beforeOther.scroll, typing: true, barVis: 'hidden', barH: beforeOther.h },
+      'another player\'s submit keeps the same focused node, selection direction, scroll and the stable hidden reaction bar',
     );
     assert.ok(Math.abs(focused.reactH - beforeOther.h) < 1, '--react-h stays measured while typing');
   });
@@ -931,11 +1079,30 @@ const allPages = t.pages;
       /** @type {HTMLInputElement} */ (view.querySelector('input')).value = 'half-typed';
       restore = keepInputs(); view.innerHTML = form(2); restore();
       const sameNote = /** @type {HTMLInputElement} */ (view.querySelector('input')).value;
+      // Selection direction, field scroll, keyed fields and non-input focus are kept too.
+      const taForm = '<form data-key="k1"><textarea name="text" style="height:18px"></textarea></form>';
+      view.innerHTML = taForm;
+      const ta = /** @type {HTMLTextAreaElement} */ (view.querySelector('textarea'));
+      ta.value = 'abc\ndef\nghi\njkl';
+      ta.focus(); ta.setSelectionRange(1, 3, 'backward'); ta.scrollTop = 12;
+      const keepTa = keepInputs();
+      view.innerHTML = taForm;
+      keepTa();
+      const ta2 = /** @type {HTMLTextAreaElement} */ (view.querySelector('textarea'));
+      const taKept = { value: ta2.value, sel: [ta2.selectionStart, ta2.selectionEnd, ta2.selectionDirection], scroll: ta2.scrollTop, focused: document.activeElement === ta2 };
+      view.innerHTML = '<button data-key="focus-me">B</button>';
+      /** @type {HTMLElement} */ (view.querySelector('button')).focus();
+      const keepBtn = keepInputs();
+      view.innerHTML = '<button data-key="focus-me">B</button>';
+      keepBtn();
+      const buttonFocused = document.activeElement instanceof HTMLElement && document.activeElement.getAttribute('data-key') === 'focus-me';
       view.innerHTML = saved;
-      return { otherNote, sameNote };
+      return { otherNote, sameNote, taKept, buttonFocused };
     });
     assert.strictEqual(kept.otherNote, '', 'a reply typed to one note is not carried into another note\'s box');
     assert.strictEqual(kept.sameNote, 'half-typed', 'typing is still kept across a redraw of the same note');
+    assert.deepStrictEqual(kept.taKept, { value: 'abc\ndef\nghi\njkl', sel: [1, 3, 'backward'], scroll: 12, focused: true }, 'keepInputs restores selection direction, field scroll and focus');
+    assert.strictEqual(kept.buttonFocused, true, 'keepInputs restores non-input focus by key');
     await endGame();
     await tv.waitForSelector('.game-pick');
     await tv.click('[data-act="nobots"]');

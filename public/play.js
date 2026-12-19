@@ -110,7 +110,14 @@ function avatarGrid(/** @type {any} */ selected, taken = new Set()) {
     `<button type="button" class="${i === selected ? 'on' : ''}" data-avatar="${i}" title="${a.name}" ${taken.has(i) && i !== selected ? 'disabled' : ''}>
       <img src="${sprites.avatarUrl(i)}" alt="${a.name}"></button>`).join('');
 }
-avatarPick.innerHTML = avatarGrid(myAvatar);
+let avatarPickHtml = '';
+function renderAvatarPick() {
+  const html = avatarGrid(myAvatar);
+  if (html === avatarPickHtml) return;
+  avatarPickHtml = html;
+  morph(avatarPick, html);
+}
+renderAvatarPick();
 
 // --- make your character (default) or pick an animal ----------------------
 const maker = window.Rumpus.avatarMaker;
@@ -183,7 +190,7 @@ avatarPick.addEventListener('click', (e) => {
   if (!b) return;
   myAvatar = +b.dataset.avatar;
   store('rumpus.avatar', myAvatar);
-  avatarPick.innerHTML = avatarGrid(myAvatar);
+  renderAvatarPick();
 });
 
 // --- reactions ----------------------------------------------------------------
@@ -215,6 +222,8 @@ let cleanups = [];
 let ended = false;
 /** @type {string | null} */
 let lastScreenKey = null;
+/** Local Double Down toggle on the current screen (mirrored into [data-dd] after every morph/rebuild). */
+let ddOn = false;
 
 // Delegated input handling: works for nodes added later by morph().
 // ---- Tap feedback (every button): a quick squish + flash you can see, and a buzz you can feel. ----
@@ -320,13 +329,12 @@ gameView.addEventListener('click', (e) => {
     return;
   }
   const dd = hit(e.target, '[data-dd]');
-  if (dd) { const on = dd.getAttribute('aria-pressed') !== 'true'; dd.setAttribute('aria-pressed', String(on)); dd.classList.toggle('on', on); return; }
+  if (dd) { const on = dd.getAttribute('aria-pressed') !== 'true'; ddOn = on; dd.setAttribute('aria-pressed', String(on)); dd.classList.toggle('on', on); return; }
   const b = hit(e.target, '[data-send]');
   if (!b || b.disabled) return;
   window.Rumpus.haptic(12); // every answer tap is felt
   lockSends(b);
   const payload = JSON.parse(b.dataset.send);
-  const ddOn = gameView.querySelector('[data-dd][aria-pressed="true"]');
   if (ddOn) payload.double = true;
   send(payload);
 });
@@ -869,6 +877,7 @@ function render() {
     typeof g.prompt === 'string' ? g.prompt : '', typeof g.question === 'string' ? g.question : ''].join('|');
   const screenChanged = screenKey !== lastScreenKey;
   const htmlChanged = html !== lastHtml;
+  if (screenChanged) ddOn = false;
   // A patch in place (morph) keeps what's typed and running, but a game's bind() wires listeners to
   // the controls it found: if the update adds, removes or repurposes a control, morph would leave new
   // buttons with no listener (a tap that does nothing). Then the screen is rebuilt and bound again —
@@ -879,8 +888,21 @@ function render() {
   const parsed = htmlChanged ? parseHtml(html) : null;
   const sig = parsed ? controlsOf(parsed) : lastControls;
   if (parsed && sameScreen && sig === lastControls) {
+    // Morph keeps the nodes, but server HTML doesn't carry this tap's local feedback: put the
+    // disabled/"✓ Sent" state back on the same buttons right after the patch.
+    const sentBefore = /** @type {{ btn: HTMLButtonElement, label: string | undefined, text: string }[]} */ (
+      [...gameView.querySelectorAll('button.sent')].map((b) => {
+        const btn = /** @type {HTMLButtonElement} */ (b);
+        return { btn, label: btn.dataset.label, text: btn.textContent || '' };
+      }));
     morph(gameView, parsed);
     lastHtml = html;
+    if (tapLocked) for (const x of tapLocked) if (x.isConnected) { x.disabled = true; x.classList.add('sent'); }
+    for (const sn of sentBefore) {
+      if (!sn.btn.isConnected) continue;
+      sn.btn.classList.add('sent');
+      if (sn.label !== undefined) { sn.btn.dataset.label = sn.label; sn.btn.textContent = sn.text; }
+    }
   } else if (parsed) {
     const kept = sameScreen ? keepInputs() : null;
     document.body.classList.remove('sending');
@@ -903,6 +925,7 @@ function render() {
   } else if (screenChanged) {
     lastScreenKey = screenKey;
   }
+  applyDd();
   // Reset scroll only for a new server screen (not a local rebuild, e.g. picking Twotruths calls).
   if (screenChanged) window.scrollTo(0, 0);
   if (screenChanged || htmlChanged) screenRev++;
@@ -931,28 +954,131 @@ function controlsOf(content) {
     [...el.attributes].filter((a) => !LOOKS.test(a.name)).map((a) => `${a.name}=${a.value}`).join(' ')).join('\n');
 }
 /** Remember what the player typed / opened on this screen; returns a function that puts it back
- * after a rebuild (matched by position among the same kind of field). */
-/** Which field this is across a redraw: its name, and who the form is for (a Crush reply form is
- * for one note — text typed to one admirer must not land in the next admirer's box). @param {Element} f */
+ * after a rebuild (matched by key, selecting the same occurrence of a repeated key). */
+/** Which field this is across a redraw: its name, who the form is for (a Crush reply form is for one
+ * note — text typed to one admirer must not land in the next admirer's box), and its keyed container.
+ * @param {Element} f */
 function fieldKey(f) {
   const form = f.closest('form');
   const forWho = form ? form.getAttribute('data-reply') || form.getAttribute('data-key') || '' : '';
-  return `${f.getAttribute('name') || f.tagName}|${forWho}`;
+  const keyed = f.closest('[data-key]');
+  const own = keyed ? keyed.getAttribute('data-key') || '' : '';
+  return `${f.getAttribute('name') || f.id || f.tagName}|${forWho}|${own}`;
+}
+/** @typedef {{ kind: 'id', id: string } | { kind: 'key', key: string, tag: string } | { kind: 'path', steps: { tag: string, index: number, key: string | null }[] }} FocusLocator */
+/** A stable locator for a focused non-field control (id, data-key, else its element path). @param {HTMLElement} el @returns {FocusLocator | null} */
+function focusLocator(el) {
+  if (el.id) return { kind: 'id', id: el.id };
+  const key = el.getAttribute('data-key');
+  if (key != null) return { kind: 'key', key, tag: el.tagName };
+  /** @type {{ tag: string, index: number, key: string | null }[]} */
+  const steps = [];
+  for (let n = /** @type {Node | null} */ (el); n && n !== gameView; n = n.parentNode) {
+    if (n.nodeType !== 1) continue;
+    const eln = /** @type {Element} */ (n);
+    const p = n.parentNode;
+    if (!p) return null;
+    const same = [...p.children].filter((c) => c.tagName === eln.tagName);
+    steps.unshift({ tag: eln.tagName, index: same.indexOf(eln), key: eln.getAttribute('data-key') });
+  }
+  return { kind: 'path', steps };
+}
+/** @param {FocusLocator | null} loc @returns {HTMLElement | null} */
+function findFocusLocator(loc) {
+  if (!loc) return null;
+  if (loc.kind === 'id') {
+    const el = document.getElementById(loc.id);
+    return el instanceof HTMLElement && gameView.contains(el) ? el : null;
+  }
+  if (loc.kind === 'key') {
+    const els = /** @type {NodeListOf<HTMLElement>} */ (gameView.querySelectorAll('[data-key]'));
+    for (const el of els) if (el.getAttribute('data-key') === loc.key && (!loc.tag || el.tagName === loc.tag)) return el;
+    return null;
+  }
+  /** @type {Element | null} */
+  let cur = gameView;
+  for (const st of loc.steps) {
+    if (!cur) return null;
+    const siblings = /** @type {Element[]} */ ([...cur.children]);
+    const same = siblings.filter((c) => c.tagName === st.tag);
+    /** @type {Element | null} */
+    let next = null;
+    if (st.key != null) next = siblings.find((c) => c.getAttribute('data-key') === st.key) || null;
+    if (!next) next = same[st.index] || null;
+    cur = next;
+  }
+  return cur instanceof HTMLElement ? cur : null;
 }
 function keepInputs() {
   const fields = /** @type {(HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement)[]} */ ([...gameView.querySelectorAll('input, textarea, select')]);
-  const vals = fields.map((f) => ({ name: fieldKey(f), value: f.value, focus: f === document.activeElement }));
+  /** @type {Map<string, { value: string, checked: boolean | null, scrollTop: number, scrollLeft: number, start: number | null, end: number | null, direction: string | null, focused: boolean }[]>} */
+  const byKey = new Map();
+  for (const f of fields) {
+    let list = byKey.get(fieldKey(f));
+    if (!list) { list = []; byKey.set(fieldKey(f), list); }
+    /** @type {number | null} */
+    let start = null;
+    /** @type {number | null} */
+    let end = null;
+    /** @type {string | null} */
+    let direction = null;
+    try {
+      if (f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement) {
+        start = f.selectionStart;
+        end = f.selectionEnd;
+        direction = f.selectionDirection;
+      }
+    } catch (e) { /* an input type without a text selection */ }
+    list.push({
+      value: f.value,
+      checked: f instanceof HTMLInputElement && (f.type === 'checkbox' || f.type === 'radio') ? f.checked : null,
+      scrollTop: f.scrollTop, scrollLeft: f.scrollLeft,
+      start, end, direction, focused: f === document.activeElement,
+    });
+  }
   const opened = [...gameView.querySelectorAll('details')].map((d) => /** @type {HTMLDetailsElement} */ (d).open);
+  const active = document.activeElement;
+  /** @type {FocusLocator | null} */
+  const focusLoc = active instanceof HTMLElement && active !== gameView && gameView.contains(active)
+    && !(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement)
+    ? focusLocator(active) : null;
+  const winX = window.scrollX, winY = window.scrollY;
   return () => {
     const now = /** @type {(HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement)[]} */ ([...gameView.querySelectorAll('input, textarea, select')]);
-    now.forEach((f, i) => {
-      const v = vals[i];
-      if (!v || v.name !== fieldKey(f)) return;
-      if (v.value && f.type !== 'checkbox' && f.type !== 'radio') f.value = v.value;
-      if (v.focus) f.focus({ preventScroll: true });
-    });
+    /** @type {Map<string, number>} */
+    const seen = new Map();
+    for (const f of now) {
+      const key = fieldKey(f);
+      const at = seen.get(key) || 0;
+      seen.set(key, at + 1);
+      const list = byKey.get(key);
+      const v = list && list[at];
+      if (!v) continue;
+      if (v.focused && document.activeElement !== f) f.focus({ preventScroll: true });
+      if (v.checked !== null && f instanceof HTMLInputElement) f.checked = v.checked;
+      else if (!(f instanceof HTMLInputElement && (f.type === 'checkbox' || f.type === 'radio')) && v.value !== f.value) f.value = v.value;
+      const start = v.start, end = v.end;
+      if (start !== null && end !== null && (f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement)) {
+        try { f.setSelectionRange(start, end, /** @type {'forward' | 'backward' | 'none' | undefined} */ (v.direction || undefined)); } catch (e) { /* an input type without a text selection */ }
+      }
+      if (f.scrollTop !== v.scrollTop) f.scrollTop = v.scrollTop;
+      if (f.scrollLeft !== v.scrollLeft) f.scrollLeft = v.scrollLeft;
+    }
     [...gameView.querySelectorAll('details')].forEach((d, i) => { if (opened[i] !== undefined) /** @type {HTMLDetailsElement} */ (d).open = opened[i]; });
+    if (focusLoc) {
+      const target = findFocusLocator(focusLoc);
+      if (target && document.activeElement !== target) target.focus({ preventScroll: true });
+    }
+    if (window.scrollX !== winX || window.scrollY !== winY) window.scrollTo(winX, winY);
   };
+}
+/** Re-assert this tap's local Double Down toggle after a morph/rebuild (server HTML always says false).
+ * Also clears the toggle once the control is gone (the answer was sent). */
+function applyDd() {
+  const dd = /** @type {HTMLElement | null} */ (gameView.querySelector('[data-dd]'));
+  if (!dd) { ddOn = false; return; }
+  dd.setAttribute('aria-pressed', String(ddOn));
+  dd.classList.toggle('on', ddOn);
 }
 
 // One line under the header that always says what's going on (and that nothing is stuck).
@@ -1002,6 +1128,7 @@ function renderStatus() {
 
 // Majority-vote pace buttons: skip question / hurry up / next.
 const paceBar = /** @type {HTMLElement} */ (document.getElementById('pace-bar'));
+/** Last pace-bar HTML: unrelated renders leave its buttons alone. */
 let lastPaceHtml = '';
 /** @type {Record<string, { label: string, done: string }>} */
 const PACE = {
