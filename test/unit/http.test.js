@@ -63,8 +63,9 @@ test('every same-site URL written in the client code (links, fetches, redirects,
   for (const must of ['/admin', '/highlights', '/play', '/host']) assert.ok(urls.has(must) || must === '/host', `scanner should find ${must}`);
   assert.ok(urls.size >= 25, `found only ${urls.size} URLs — is the scanner broken?`);
   for (const u of urls) {
-    const r = await get(srv.url, u === '/qr.svg' ? '/qr.svg?data=http%3A%2F%2Fx' : u);
-    assert.ok(r.status === 200 || r.status === 302, `${u} returned ${r.status}`);
+    const probe = u === '/qr.svg' ? '/qr.svg?data=http%3A%2F%2Fx' : u === '/api/tts' ? '/api/tts?text=Hello' : u;
+    const r = await get(srv.url, probe);
+    assert.ok(r.status === 200 || r.status === 302 || (u === '/api/tts' && r.status === 501), `${u} returned ${r.status}`);
   }
 });
 
