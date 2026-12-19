@@ -17,6 +17,15 @@ const timerbar = /** @type {HTMLElement} */ (document.getElementById('timerbar')
 
 /** Latest room:stateUpdate from the server (plain JSON, shape varies by game). @type {any} */
 let state = null;
+/** The static game list: sent with lobby/gameover updates and once per TV connection, kept here
+ * so gameplay updates can leave it out. @type {any[]} */
+let availableGames = [];
+/** @param {any} msg */
+function rememberGames(msg) {
+  if (msg && Array.isArray(msg.availableGames)) availableGames = msg.availableGames;
+}
+/** @returns {any[]} */
+function gameList() { return availableGames; }
 /** After a game: the scores are showing (false) or the game menu (true). */
 let pickNext = false;
 // The browser build asks before reloading for an update (web/offline.js): not while people are in the room.
@@ -56,6 +65,12 @@ let sidebarTimer = null;
 let rosterKey = '';
 /** The in-game buttons (#controls) as last drawn: redrawn only when they change. */
 let controlsHtml = '';
+/** Last sidebar HTML drawn: unchanged updates skip the morph (and its layout work). */
+let teamBarHtml = '';
+let playerListHtml = '';
+/** Last full phase-view HTML drawn (wipe path included): unchanged updates skip morph and the fit. */
+/** @type {string | null} */
+let lastPhaseHtml = null;
 /** In a game the player strip is hidden; flash it for 5 s when someone joins, leaves or reconnects. */
 function peekSidebar() {
   document.body.classList.add('sidebar-peek');
@@ -127,7 +142,7 @@ function judgeAnswers(g) {
 
 /** @param {string} gameId */
 function narrateIntro(gameId) {
-  const meta = (state.availableGames || []).find((/** @type {{id: string}} */ x) => x.id === gameId);
+  const meta = gameList().find((/** @type {{id: string}} */ x) => x.id === gameId);
   const rule = (RULES[gameId] || [])[0];
   if (meta) window.Rumpus.host.say(`${meta.name}! ${rule || ''}`);
 }
@@ -146,7 +161,7 @@ function narratePrompt(g) {
 let introUntil = 0;
 
 function showIntro(/** @type {any} */ gameId) {
-  const meta = (state.availableGames || []).find((/** @type {any} */ g) => g.id === gameId);
+  const meta = gameList().find((/** @type {any} */ g) => g.id === gameId);
   if (!meta) return;
   const el = document.createElement('div');
   el.className = 'intro-card';
@@ -250,7 +265,7 @@ socket.on('host:replaced', () => {
   replaced = true;
   phaseView.innerHTML = '<h1>This room was opened on another screen.</h1><p>Reload to start a new room here.</p>';
 });
-socket.on('room:stateUpdate', (/** @type {any} */ msg) => { state = msg; window.Rumpus.setState(msg); render(); });
+socket.on('room:stateUpdate', (/** @type {any} */ msg) => { rememberGames(msg); state = msg; window.Rumpus.setState(msg); render(); });
 socket.on('room:reaction', (/** @type {any} */ r) => {
   fx.reaction(esc(r.emoji), playerUrl({ id: r.playerId, avatar: r.avatar, look: r.look }), esc(r.nickname));
   sfx.pop();
@@ -593,11 +608,11 @@ let detailId = '';
 /** Where the description's pointer sits (inline style, kept across re-renders). */
 let detailLeft = '';
 /** @param {string | undefined} id */
-const gameName = (id) => { const gm = (state.availableGames || []).find((/** @type {any} */ g) => g.id === id); return gm ? gm.name : 'This game'; };
+const gameName = (id) => { const gm = gameList().find((/** @type {any} */ g) => g.id === id); return gm ? gm.name : 'This game'; };
 const TIMER_NAMES = /** @type {Record<string, string>} */ ({ 0.6: 'Fast', 1: 'Normal', 1.5: 'Relaxed', 2: 'Extra slow' });
 /** This game's own length and timer (they override ⚙ Settings for this game only). Choices come from
  * the game (games/play-options.js): real-time games have no timer choice, self-sizing ones no length.
- * @param {any} gm a game from state.availableGames */
+ * @param {any} gm a game from gameList() */
 function gameOptsHtml(gm) {
   const play = gm && gm.play;
   if (!play) return '';
@@ -621,7 +636,7 @@ function gameOptsHtml(gm) {
 }
 /** The description box's contents for a game. @param {string} id */
 function detailContent(id) {
-  const gm = (state.availableGames || []).find((/** @type {any} */ g) => g.id === id);
+  const gm = gameList().find((/** @type {any} */ g) => g.id === id);
   if (!gm) return detailHtml;
   const tag = GAME_TAGS[id] || '';
   return `<b class="detail-name">${esc(gm.name)}</b><span class="detail-blurb">${esc(gm.blurb || '')}</span>
@@ -835,7 +850,7 @@ function gamePicker(/** @type {any} */ label) {
   const lineupBar = `<div class="lineup-bar${lineup.length ? ' has-items' : ' empty'}${lineup.length > 4 ? ' many' : ''}">
           <span class="lineup-title">🎞 Lineup</span>
           ${lineup.length ? '' : `<span class="lineup-ghost" aria-hidden="true">${cartHtml('', '', 'mini')}</span><span class="lineup-hint">Pick games with ＋ Add to lineup</span>`}
-          <span class="lineup-items" data-size="${lineup.length <= 4 ? 'l' : lineup.length <= 6 ? 'm' : 's'}">${lineup.map((id, i) => { const gm = (state.availableGames || []).find((/** @type {any} */ x) => x.id === id); return `<span class="lineup-item"><b>${i + 1}</b>${cartHtml(id, gm ? gm.name : id, 'mini')}<button class="lineup-del" data-act="lineup-del" data-i="${i}" aria-label="Take ${esc(gm ? gm.name : id)} out">✕</button></span>`; }).join('')}</span>
+          <span class="lineup-items" data-size="${lineup.length <= 4 ? 'l' : lineup.length <= 6 ? 'm' : 's'}">${lineup.map((id, i) => { const gm = gameList().find((/** @type {any} */ x) => x.id === id); return `<span class="lineup-item"><b>${i + 1}</b>${cartHtml(id, gm ? gm.name : id, 'mini')}<button class="lineup-del" data-act="lineup-del" data-i="${i}" aria-label="Take ${esc(gm ? gm.name : id)} out">✕</button></span>`; }).join('')}</span>
         </div>`;
   // Every menu button sits together in one group at the end of the command bar.
   const commands = `<div class="cmd-group">
@@ -897,11 +912,11 @@ function gamePicker(/** @type {any} */ label) {
       </div>
       <div class="shelf-wrap">
         <nav class="genre-tabs" aria-label="Kinds of game">${GENRES.map(([g, name]) => {
-          const n = g === 'all' ? (state.availableGames || []).length : (state.availableGames || []).filter((/** @type {any} */ x) => CART_LOOK[x.id] && CART_LOOK[x.id][2] === g).length;
+          const n = g === 'all' ? gameList().length : gameList().filter((/** @type {any} */ x) => CART_LOOK[x.id] && CART_LOOK[x.id][2] === g).length;
           return `<button class="genre-tab" data-act="genre" data-genre="${g}" aria-pressed="${genre === g}">${name} <small>${n}</small></button>`;
         }).join('')}</nav>
         <div class="shelf">` +
-    (state.availableGames || []).filter((/** @type {any} */ gm) => genre === 'all' || (CART_LOOK[gm.id] && CART_LOOK[gm.id][2] === genre)).map((/** @type {any} */ gm) => {
+    gameList().filter((/** @type {any} */ gm) => genre === 'all' || (CART_LOOK[gm.id] && CART_LOOK[gm.id][2] === genre)).map((/** @type {any} */ gm) => {
       const locked = count < gm.minPlayers;
       const sticker = locked ? `NEEDS ${gm.minPlayers}` : NEW_GAMES.includes(gm.id) ? 'NEW' : '';
       // An old-console cartridge: grey shell, grip ridges, a label with the art and the name. Nothing else.
@@ -1009,23 +1024,30 @@ function renderSidebar(/** @type {any} */ phase) {
   if (ts) {
     const total = Math.max(1, ts.red + ts.blue);
     teamBar.hidden = false;
-    morph(teamBar, `<div class="tb red" style="flex:${Math.max(0.15, ts.red / total)}">🔴 ${ts.red}</div><div class="tb blue" style="flex:${Math.max(0.15, ts.blue / total)}">${ts.blue} 🔵</div>`);
+    const teamHtml = `<div class="tb red" style="flex:${Math.max(0.15, ts.red / total)}">🔴 ${ts.red}</div><div class="tb blue" style="flex:${Math.max(0.15, ts.blue / total)}">${ts.blue} 🔵</div>`;
+    if (teamHtml !== teamBarHtml) { teamBarHtml = teamHtml; morph(teamBar, teamHtml); }
   } else teamBar.hidden = true;
-  morph(playerList, sorted.map((/** @type {any} */ p, /** @type {any} */ i) => {
+  const listHtml = sorted.map((/** @type {any} */ p, /** @type {any} */ i) => {
     const cls = [!p.connected && 'offline', i === 0 && p.score > 0 && phase !== 'lobby' && 'leader'].filter(Boolean).join(' ');
     return `<li data-id="${esc(p.id)}" class="${cls}${p.team ? ' team-' + p.team : ''}">${playerImg(p)}` +
       `<span class="pname">${esc(p.nickname)}${p.connected ? '' : ' <small>(zzz)</small>'}${p.net === 'relay' ? ' <small title="Connected through the internet (slower)">🌐</small>' : ''}${p.shy ? ' <small class="shy" title="Left out of votes and notes about people">🙈</small>' : ''}</span>` +
       `<span class="pscore">${p.score}</span><button class="kick" data-kick="${esc(p.id)}" title="Kick ${esc(p.nickname)}">✕</button></li>`;
-  }).join(''));
+  }).join('');
+  const rosterChanged = listHtml !== playerListHtml;
+  if (rosterChanged) { playerListHtml = listHtml; morph(playerList, listHtml); }
   // Score pop-ups (render() shows them once it knows whether the strip is on screen).
   /** @type {[Element, number][]} */
   const pops = [];
-  for (const p of state.players) {
-    const before = prevScores.get(p.id);
-    const el = before != null && p.score > before ? playerList.querySelector(`li[data-id="${p.id}"] .pscore`) : null;
-    if (el && before != null) pops.push([el, p.score - before]);
+  if (rosterChanged) {
+    for (const p of state.players) {
+      const before = prevScores.get(p.id);
+      if (before != null && p.score > before) {
+        const el = playerList.querySelector(`li[data-id="${p.id}"] .pscore`);
+        if (el) pops.push([el, p.score - before]);
+      }
+    }
+    prevScores = new Map(state.players.map((/** @type {any} */ p) => [p.id, p.score]));
   }
-  prevScores = new Map(state.players.map((/** @type {any} */ p) => [p.id, p.score]));
   return pops;
 }
 /** "+300" next to each scorer in the player strip — only when the strip is on screen (in a game it's hidden,
@@ -1233,6 +1255,7 @@ function render() {
         // every later screen would queue behind it and the TV would freeze on this one.
         try {
           phaseView.innerHTML = pendingHtml || '';
+          lastPhaseHtml = pendingHtml || '';
           phaseView.dataset.phase = pendingPhase; // what's on screen (the lab waits for it)
           // The countdown's text first, then the fit: fitted with the timer still empty (a line on its
           // own, e.g. Telephone's), the screen grew by that line right after and overflowed the stage.
@@ -1249,10 +1272,12 @@ function render() {
   } else if (wiping) {
     pendingHtml = html; pendingPhase = phase;
   } else {
+    const phaseHtmlChanged = html !== lastPhaseHtml;
+    if (phaseHtmlChanged) lastPhaseHtml = html;
     phaseView.dataset.phase = phase;
-    morph(phaseView, html); // small updates (counts, votes) without restarting animations
+    if (phaseHtmlChanged) morph(phaseView, html); // small updates (counts, votes) without restarting animations
     countdown(g.endsAt, '.timer', tick); // (before the fit, as above: morph may have emptied the timer)
-    layoutStage();
+    if (phaseHtmlChanged) layoutStage();
   }
   updateTimerBar(inGame ? g.endsAt : null);
   // Content attribution for sourced questions (Wikidata, Open Trivia DB, …).
