@@ -6,6 +6,7 @@
  * AGPLv3 — see LICENSE.
  */
 import { parentPort, workerData } from 'node:worker_threads';
+import { performance } from 'node:perf_hooks';
 
 try {
   const { KokoroTTS } = await import('kokoro-js');
@@ -13,9 +14,11 @@ try {
   await tts.generate('Ready.', { voice: 'af_heart' }); // the first run is slower: do it before the TV needs it
   parentPort.on('message', async (/** @type {{ id: number, text: string, voice: string }} */ m) => {
     try {
+      const inferenceAt = performance.now();
       const a = await tts.generate(m.text, { voice: m.voice });
+      const inferenceMs = Math.max(0, performance.now() - inferenceAt);
       const samples = a.audio;
-      parentPort.postMessage({ id: m.id, rate: a.sampling_rate, samples }, [samples.buffer]);
+      parentPort.postMessage({ id: m.id, rate: a.sampling_rate, samples, inferenceMs }, [samples.buffer]);
     } catch (e) {
       parentPort.postMessage({ id: m.id, error: String((e && e.message) || e) });
     }
