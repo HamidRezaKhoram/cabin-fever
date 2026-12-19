@@ -5,14 +5,14 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 
 // Execute the actual send handler with controlled transport replies and screen changes.
-function phone() {
+function phone(onResult) {
   const source = fs.readFileSync('public/play.js', 'utf8');
   let reply;
   let slow;
   const classes = new Set();
   const button = { disabled: true, classList: { remove: () => {} } };
   const context = vm.createContext({
-    lastScreenKey: 'question-1', ended: false,
+    lastScreenKey: 'question-1', ended: false, __onResult: onResult,
     window: { setTimeout: (fn) => { slow = fn; return 1; } },
     clearTimeout: () => {}, setTimeout: () => {},
     document: { body: { classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) } } },
@@ -20,7 +20,7 @@ function phone() {
     gameView: { querySelectorAll: () => [button] }, banner: { hidden: true },
   });
   vm.runInContext(source.slice(source.indexOf('let sendSeq = 0;'), source.indexOf('/** Newest-wins input')), context);
-  vm.runInContext('seated = true; send({ answer: 1 })', context);
+  vm.runInContext('seated = true; send({ answer: 1 }' + (onResult ? ', __onResult' : '') + ')', context);
   return { context, classes, button, reply: (...args) => reply(...args), slow: () => slow() };
 }
 
@@ -49,6 +49,20 @@ test('successful answer leaves controls locked until the next server view', () =
   p.reply(null, { ok: true });
   assert.equal(p.button.disabled, true);
   assert.equal(p.context.banner.hidden, true);
+});
+
+test('send result callback reports failure and success, even when the screen changed before the ack', () => {
+  /** @type {boolean[]} */ const results = [];
+  const failed = phone((/** @type {boolean} */ ok) => results.push(ok));
+  failed.reply(new Error('timeout'));
+  assert.deepEqual(results, [false], 'a timed-out send lets its game keep/retry the draft');
+  const accepted = phone((/** @type {boolean} */ ok) => results.push(ok));
+  accepted.context.lastScreenKey = 'question-2';
+  accepted.reply(null, { ok: true });
+  assert.deepEqual(results, [false, true], 'a successful late ack still reports true');
+  const rejected = phone((/** @type {boolean} */ ok) => results.push(ok));
+  rejected.reply(null, { ok: false, rejected: true });
+  assert.strictEqual(results[2], false, 'a rejected answer reports false');
 });
 
 function joinPhone(connected) {

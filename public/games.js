@@ -268,21 +268,21 @@
       if (s.phase === 'mg-result') return `<h1>${you.gained ? `+${you.gained}! 🎉` : 'Next one! 💪'}</h1>`;
       if (you.early) return g.mini === 'quickdraw' ? '<h1>SPLASH! 💦</h1><p>Too early!</p>' : g.mini === 'spot' ? '<h1>Wrong bird! 🦆</h1><p>That was a duck.</p>' : '<h1>Oops! ✗</h1><p>Not quite the right order.</p>';
       switch (g.mini) {
-        case 'tug': return `${badge}<button class="mg-big tap" data-mg="tap">TAP!</button><p class="mg-count" data-live>0</p>`;
+        case 'tug': return `${badge}<button class="mg-big tap" data-mg="tap" data-haptic-own>TAP!</button><p class="mg-count" data-live>0</p>`;
         case 'quickdraw':
           if (you.done) return waiting('Tapped');
-          return `<button class="mg-big ${g.sub === 'go' ? 'go' : 'wait'}" data-mg="draw">${g.sub === 'go' ? 'GO!' : 'WAIT…'}</button>`;
+          return `<button class="mg-big ${g.sub === 'go' ? 'go' : 'wait'}" data-mg="draw" data-haptic-own>${g.sub === 'go' ? 'GO!' : 'WAIT…'}</button>`;
         case 'fireflies':
           if (you.done) return waiting('Guess locked');
           return `<h2>${g.sub === 'show' ? 'Count the fireflies on the TV!' : 'How many fireflies?'}</h2><form class="number-form"><input name="number" inputmode="numeric" autocomplete="off" required><button type="submit">Lock it in</button></form>`;
         case 'roast':
           if (you.done) return waiting('Roasted');
-          return `<p class="mg-count">Let go at ${(g.target / 1000).toFixed(1)} s</p><button class="mg-big roast" data-mg="roast">HOLD TO ROAST</button>`;
+          return `<p class="mg-count">Let go at ${(g.target / 1000).toFixed(1)} s</p><button class="mg-big roast" data-mg="roast" data-haptic-own>HOLD TO ROAST</button>`;
         case 'skip':
           if (you.done) return waiting(`${you.skips} skips`, 'Nice throwing!');
           return `<p class="mg-count">${you.lastSkips != null ? `Last throw: ${you.lastSkips} skip${you.lastSkips === 1 ? '' : 's'} · ` : ''}Total ${you.skips || 0}</p>
             <canvas class="mg-canvas mg-meter" data-mg-skip></canvas>
-            <button class="mg-big go" data-mg="skip">THROW! <small>(${3 - you.throws} left)</small></button>`;
+            <button class="mg-big go" data-mg="skip" data-haptic-own>THROW! <small>(${3 - you.throws} left)</small></button>`;
         case 'spot':
           if (you.done) return waiting('Spotted!');
           return `<h2>Which spot is the loon in? (look at the TV)</h2><div class="spot-pad">${Array.from({ length: g.cells || 12 }, (_, i) => sendBtn({ cell: i }, String(i + 1), 'vote-btn spot-btn')).join('')}</div>`;
@@ -290,11 +290,11 @@
         case 'balance':
           if (you.done) return waiting('Balanced');
           return `<p class="mg-count" data-mg-bal data-live>Put your finger in the ring</p><canvas class="mg-canvas mg-field" data-mg-balance></canvas>`;
-        case 'paddle': return `${badge}<p class="mg-count" data-mg-strokes data-live>0 strokes</p><div class="paddle-pad"><button class="mg-big paddle" data-mg-side="L">⬅ LEFT</button><button class="mg-big paddle" data-mg-side="R">RIGHT ➡</button></div>`;
+        case 'paddle': return `${badge}<p class="mg-count" data-mg-strokes data-live>0 strokes</p><div class="paddle-pad"><button class="mg-big paddle" data-mg-side="L" data-haptic-own>⬅ LEFT</button><button class="mg-big paddle" data-mg-side="R" data-haptic-own>RIGHT ➡</button></div>`;
         case 'simon':
           if (you.done) return waiting('Sequence in');
           if (g.sub !== 'go') return watchTv('<p>Remember the colours of the sparks…</p>');
-          return `<p class="mg-count" data-mg-seq>${'○ '.repeat(g.length || 0)}</p><div class="simon-pad">${MG_COLOURS.map((c, i) => `<button class="mg-big simon" style="--c:${c}" data-mg-colour="${i}">${MG_COLOUR_NAMES[i]}</button>`).join('')}</div>`;
+          return `<p class="mg-count" data-mg-seq>${'○ '.repeat(g.length || 0)}</p><div class="simon-pad">${MG_COLOURS.map((c, i) => `<button class="mg-big simon" style="--c:${c}" data-mg-colour="${i}" data-haptic-own>${MG_COLOUR_NAMES[i]}</button>`).join('')}</div>`;
         case 'track': case 'angle': case 'split': {
           if (you.done) return waiting('Locked in');
           const head = g.mini === 'track' ? '<h2>Where will the ball land?</h2>' : `<h2>${g.mini === 'angle' ? 'Make' : 'Cut at'} ${mgGoal(g, 'mg-goal-inline', 'b')}</h2>`;
@@ -526,7 +526,7 @@
               : Math.round(mgBetween(base, v));
           sent = true;
           window.Rumpus.haptic(20);
-          api.send({ [kind]: value });
+          api.send({ [kind]: value }, (/** @type {boolean} */ ok) => { if (!ok) sent = false; }); // a failed send stays retryable
         });
       }
       // Woodpile Stack: a log slides back and forth; tap to drop it; the overhang is cut off.
@@ -913,6 +913,7 @@
   /** The last note this phone sent (shown as "✓ Sent to …" until the next action). @type {string | null} */
   let crLast = null;
   let crKey = '';
+  let crSending = false;
   /** The night's three steps, with the current one lit. @param {number} at 0 notes, 1 replies, 2 dates */
   const crSteps = (at) => `<ol class="crush-steps">${['💌 Notes', '✍️ Replies', '🌙 Date'].map((t, i) => `<li class="${i === at ? 'on' : i < at ? 'done' : ''}">${t}</li>`).join('')}</ol>`;
   /** "2 of 3" as pips. @param {number} left @param {number} max */
@@ -998,14 +999,20 @@
     bind(root, api) {
       // Delegated on the screen (removed on cleanup): buttons that a later update adds still work.
       const sendNote = (/** @type {string} */ text) => {
-        if (!crTo || !text.trim()) return;
-        const t = (api.state.gameState.targets || []).find((/** @type {any} */ x) => x.id === crTo);
-        api.send({ to: crTo, text });
-        crLast = t ? t.nickname : null;
-        crTo = null;
-        api.rerender();
+        if (crSending || !crTo || !text.trim()) return;
+        const to = crTo;
+        const t = (api.state.gameState.targets || []).find((/** @type {any} */ x) => x.id === to);
+        crSending = true;
+        api.send({ to, text }, (/** @type {boolean} */ ok) => {
+          crSending = false;
+          if (!ok) return; // keep the recipient/form: the banner says it didn't go, so they can retry
+          crLast = t ? t.nickname : null;
+          if (crTo === to) crTo = null;
+          api.rerender();
+        });
       };
       const onClick = (/** @type {Event} */ e) => {
+        if (crSending) return;
         const to = window.Rumpus.hit(e.target, '[data-cr-to]');
         if (to) { crTo = to.dataset.crTo || null; crLast = null; window.Rumpus.haptic(10); api.rerender(); return; }
         const card = window.Rumpus.hit(e.target, '.crush-card');
@@ -1018,9 +1025,16 @@
         if (f.matches('.crush-form')) { e.preventDefault(); sendNote(input.value); }
         else if (f.matches('.crush-reply-form')) {
           e.preventDefault();
-          // Cleared once sent: a second tap can't send it again ("didn't take that"), and it can't
-          // be carried into the next note's reply box.
-          if (input.value.trim()) { window.Rumpus.haptic(12); api.send({ reply: Number(f.dataset.reply), text: input.value }); input.value = ''; }
+          if (crSending || f.querySelector('button.sent')) return;
+          const text = input.value.trim();
+          if (!text) return;
+          crSending = true;
+          window.Rumpus.haptic(12);
+          api.formSent(f); // ✓ Sent; a failed ack unlocks/restores this button and leaves the draft
+          api.send({ reply: Number(f.dataset.reply), text }, (/** @type {boolean} */ ok) => {
+            crSending = false;
+            if (ok) input.value = '';
+          });
         }
       };
       root.addEventListener('click', onClick);
@@ -1293,7 +1307,7 @@
       }
       if (s.phase === 'lc-compose' && !you.isCaller) return watchTv(`<p>${esc(g.composer)} is writing a call — get ready to echo it!</p>`);
       const sub = s.phase === 'lc-tune' ? 'Tap along with the clicks' : s.phase === 'lc-compose' ? 'Count-in, then tap your own rhythm for one bar!' : you.isCaller ? 'Your call! Echo it with everyone — you also score for every note they get right 🎤' : 'Listen to the call on the TV, then tap it back';
-      return `<p class="hint">${sub}</p><canvas class="lc-hwy" data-live aria-hidden="true"></canvas><button class="mg-big lc-tap" data-live data-lc-label="" aria-label="Tap on the beat">TAP!</button><p class="lc-fb" aria-live="off"></p>`;
+      return `<p class="hint">${sub}</p><canvas class="lc-hwy" data-live aria-hidden="true"></canvas><button class="mg-big lc-tap" data-live data-lc-label="" aria-label="Tap on the beat" data-haptic-own>TAP!</button><p class="lc-fb" aria-live="off"></p>`;
     },
     bind(root, api) {
       const btn = /** @type {HTMLElement | null} */ (root.querySelector('.lc-tap'));
@@ -1918,41 +1932,63 @@
         const floatBtn = /** @type {HTMLButtonElement} */ (root.querySelector('#scribble-send'));
         floatBtn.addEventListener('click', () => {
           if (sp.isEmpty()) { window.Rumpus.haptic([20, 60, 20]); floatBtn.textContent = 'Draw something first ✏️'; return; }
+          if (floatBtn.disabled) return;
           window.Rumpus.haptic(12);
-          api.send({ scribble: sp.toDataURL(240) });
-          sp.clear(); // a fresh page for the next doodle
-          floatBtn.textContent = 'Floated ✓ — draw another?';
+          floatBtn.disabled = true;
+          api.send({ scribble: sp.toDataURL(240) }, (/** @type {boolean} */ ok) => {
+            floatBtn.disabled = false;
+            if (!ok) return; // keep the doodle so they can try again
+            sp.clear(); // a fresh page for the next doodle
+            floatBtn.textContent = 'Floated ✓ — draw another?';
+          });
         });
       }
       const padEl = /** @type {HTMLElement | null} */ (root.querySelector('#pad'));
       const g0 = api.state.gameState;
       /** @type {(() => void) | null} */
-      let autoFn = null;
+      let auto = null;
+      let submitted = false;
+      let sending = false;
+      const sendDone = (/** @type {boolean} */ ok) => { sending = false; if (ok) submitted = true; };
       if (padEl) {
         // Keyed by step: if the screen is rebuilt mid-drawing, the strokes come back.
         const pad = window.Rumpus.drawPad(padEl, `tel:${g0.step}`);
-        const submit = () => { const image = pad.toDataURL(); telSent = { step: g0.step, image }; api.send({ image }); };
+        const submit = () => {
+          const image = pad.toDataURL();
+          telSent = { step: g0.step, image };
+          sending = true;
+          api.send({ image }, sendDone);
+        };
         /** @type {HTMLElement} */ (root.querySelector('#draw-done')).addEventListener('click', () => {
           if (pad.isEmpty() && !confirm('Submit a blank drawing?')) return;
           submit();
         });
-        autoFn = () => { if (!pad.isEmpty()) submit(); };
+        auto = () => {
+          if (pad.isEmpty() || submitted || sending) return;
+          submit();
+        };
       } else {
         const input = /** @type {HTMLInputElement | null} */ (root.querySelector('.text-form input'));
         const form = input && input.form;
         if (form) form.addEventListener('submit', () => { if (input.value.trim()) telSent = { step: g0.step, text: input.value.trim() }; });
-        if (input) autoFn = () => { if (input.value.trim()) { telSent = { step: g0.step, text: input.value.trim() }; api.send({ text: input.value }); } };
+        if (input) auto = () => {
+          if (submitted || sending || !input.value.trim()) return;
+          telSent = { step: g0.step, text: input.value.trim() };
+          sending = true;
+          api.send({ text: input.value }, sendDone);
+        };
       }
       // Time's up: send whatever they have so it isn't lost. Checked against the latest clock (a
-      // "hurry up" vote cuts it to 10 s after this screen was drawn).
-      if (autoFn) {
-        const fire = autoFn;
-        let fired = false;
+      // "hurry up" vote cuts it to 10 s after this screen was drawn). Retries through the server's
+      // grace until something was actually taken: typing/drawing in the last moments still goes,
+      // and a failed send leaves the draft intact for the next tick or a manual retry.
+      if (auto) {
+        const fire = auto;
         const t = setInterval(() => {
           const st = window.Rumpus.getState && window.Rumpus.getState();
           const endsAt = st && st.gameState && st.gameState.endsAt;
-          if (fired || !endsAt || (st.you || {}).submitted) return;
-          if (endsAt - window.Rumpus.time.now() < 700) { fired = true; fire(); }
+          if (!endsAt || (st.you || {}).submitted) return;
+          if (endsAt - window.Rumpus.time.now() < 700) fire();
         }, 200);
         api.onCleanup(() => clearInterval(t));
       }

@@ -39,9 +39,32 @@ const banner = /** @type {HTMLElement} */ (document.getElementById('banner'));
 const leaveBtn = /** @type {HTMLElement} */ (document.getElementById('leave-btn'));
 const reactBar = /** @type {HTMLElement} */ (document.getElementById('react-bar'));
 // The page keeps room under the fixed emoji bar for its real height (two rows on a narrow phone).
-const fitReactRoom = () => { document.body.style.setProperty('--react-h', `${reactBar.hidden ? 0 : reactBar.offsetHeight}px`); };
+let lastReactH = -1;
+const fitReactRoom = () => {
+  const h = reactBar.hidden ? 0 : reactBar.offsetHeight;
+  if (h === lastReactH) return;
+  lastReactH = h;
+  document.body.style.setProperty('--react-h', `${h}px`);
+};
 if (typeof ResizeObserver === 'function') new ResizeObserver(fitReactRoom).observe(reactBar);
 new MutationObserver(fitReactRoom).observe(reactBar, { attributes: true, attributeFilter: ['hidden'] });
+fitReactRoom();
+
+/** Input types that take typed text (not checkboxes, radios, ranges, buttons or hidden fields). */
+const TEXT_INPUT_TYPES = new Set(['text', 'search', 'email', 'number', 'password', 'tel', 'url']);
+/** A real, visible text-entry control (not a hidden control, checkbox, radio or non-text input). @param {Element | null} el */
+function isTextEntry(el) {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.hidden || el.closest('[hidden]') || el.closest('.haptic-switch')) return false;
+  if (!(el instanceof HTMLTextAreaElement) && !(el instanceof HTMLInputElement && TEXT_INPUT_TYPES.has(el.type))) return false;
+  if (el.getClientRects().length === 0) return false;
+  const cs = getComputedStyle(el);
+  return cs.visibility !== 'hidden' && cs.display !== 'none';
+}
+/** Idempotently keep body.typing in step with the focused control (focus, render, morph or rebuild). */
+function syncTyping() {
+  document.body.classList.toggle('typing', isTextEntry(document.activeElement));
+}
 
 // No zooming or copying on the phone: pinch / double-tap zoom and the long-press menu only get in
 // the way of fast taps (iOS ignores user-scalable=no, so stop its gestures here). The Aa button
@@ -125,12 +148,16 @@ function setLobbyMode(mode) {
   lobbyAnimals.hidden = mode !== 'pick';
   if (mode === 'pick') renderLobbyAnimals();
 }
+let lobbyAnimalsHtml = '';
 function renderLobbyAnimals() {
   if (!state) return;
   const myId = me ? me.playerId : null;
   const taken = new Set(state.players.filter((/** @type {any} */ p) => p.id !== myId).map((/** @type {any} */ p) => p.avatar));
   const mine = (state.players.find((/** @type {any} */ p) => p.id === myId) || {}).avatar;
-  lobbyAnimals.innerHTML = avatarGrid(mine, taken);
+  const html = avatarGrid(mine, taken);
+  if (html === lobbyAnimalsHtml) return;
+  lobbyAnimalsHtml = html;
+  window.Rumpus.morph(lobbyAnimals, html); // update taken/selected in place: another join must not remove a button under a finger
 }
 lobbyMaker.addEventListener('click', (e) => {
   const m = hit(e.target, '[data-lobby-mode]');
@@ -188,34 +215,57 @@ document.addEventListener('pointerdown', (e) => {
   const b = /** @type {HTMLElement | null} */ (e.target instanceof Element ? e.target.closest('button, .toggle') : null);
   if (!b || /** @type {HTMLButtonElement} */ (b).disabled) return;
   b.classList.remove('tap'); void b.offsetWidth; b.classList.add('tap'); // restart the animation
-  if (!b.matches('[data-send], [data-react]')) window.Rumpus.haptic(8); // (answers and reactions buzz on their own)
+  if (!b.matches('[data-send], [data-react], [data-haptic-own]')) window.Rumpus.haptic(8); // (these buzz on their own)
 }, { passive: true });
 // ---- Sending with the on-screen keyboard open. The first touch on "Send" used to blur the field:
 // the keyboard closed, the page re-laid out, and the button moved out from under the finger before
 // it lifted — no click, so the answer only went on a second tap ("it only sends once the keyboard is
-// dismissed"). Now a touch on a form's submit button while one of its fields is being typed in sends
-// at once, and the touch doesn't take the focus (no keyboard jump before the send).
+// dismissed"). Now a touch on a form's submit button while one of its fields is being typed in keeps
+// the focus (and keyboard) and sends on pointerup, as long as the finger stayed on the button and
+// didn't drag far — starting a vertical scroll on Send must not submit.
+/** A focused-form submit press waiting for pointerup. @type {{ btn: HTMLButtonElement, form: HTMLFormElement, field: HTMLElement, pointerId: number, x: number, y: number } | null} */
+let sendPress = null;
+/** The submit a touch already made: its own click (which follows) mustn't send it a second time. @type {{ btn: Element, at: number } | null} */
+let sentByTouch = null;
+/** How far a finger may move on Send and still count as a tap. */
+const SEND_SLOP = 10;
 document.addEventListener('pointerdown', (e) => {
+  if (e.button > 0) return;
   const btn = /** @type {HTMLButtonElement | null} */ (e.target instanceof Element ? e.target.closest('button') : null);
   const form = btn && btn.form;
   if (!btn || !form || btn.disabled || (btn.type !== 'submit')) return;
   const typing = document.activeElement;
-  if (!typing || !form.contains(typing) || !typing.matches('input, textarea')) return;
+  if (!typing || !form.contains(typing) || !isTextEntry(typing)) return;
   e.preventDefault(); // keep the focus (and the keyboard) where it is until the answer is sent
-  sentByTouch = { btn, at: Date.now() };
-  if (typeof form.requestSubmit === 'function') form.requestSubmit(btn); else btn.click();
+  sendPress = { btn, form, field: /** @type {HTMLElement} */ (typing), pointerId: e.pointerId, x: e.clientX, y: e.clientY };
 });
-/** The submit a touch already made: its own click (which follows) mustn't send it a second time. @type {{ btn: Element, at: number } | null} */
-let sentByTouch = null;
+document.addEventListener('pointerup', (e) => {
+  const press = sendPress;
+  if (!press || press.pointerId !== e.pointerId) return;
+  sendPress = null;
+  e.preventDefault(); // WebKit may focus the button on release even when pointerdown was cancelled
+  const inside = e.target instanceof Element && press.btn.contains(e.target);
+  const near = Math.hypot(e.clientX - press.x, e.clientY - press.y) <= SEND_SLOP;
+  if (inside) sentByTouch = { btn: press.btn, at: Date.now() }; // a click that follows mustn't submit again (or submit a drag)
+  if (!inside || !near) return;
+  if (press.field.isConnected && document.activeElement !== press.field) press.field.focus({ preventScroll: true });
+  if (typeof press.form.requestSubmit === 'function') press.form.requestSubmit(press.btn); else press.btn.click();
+});
+document.addEventListener('pointercancel', (e) => { if (sendPress && sendPress.pointerId === e.pointerId) sendPress = null; });
+/** The browser's synthetic mouse events that follow a touch already handled on pointerup. @param {Event} e */
+const isTouchFollowup = (e) => !!sentByTouch && Date.now() - sentByTouch.at <= 1500 && e.target instanceof Element && sentByTouch.btn.contains(e.target);
+// WebKit sends mousedown after pointerup on a touch. Its default action focuses the Send button (and
+// closes the keyboard), even though pointerdown/pointerup were both cancelled: stop that one too.
+document.addEventListener('mousedown', (e) => { if (isTouchFollowup(e)) e.preventDefault(); }, true);
 document.addEventListener('click', (e) => {
-  if (!sentByTouch || Date.now() - sentByTouch.at > 1500 || !(e.target instanceof Element) || !sentByTouch.btn.contains(e.target)) return;
+  if (!isTouchFollowup(e)) return;
   sentByTouch = null;
   e.preventDefault();
   e.stopPropagation();
 }, true);
 // While typing, the emoji bar hides: on Android it rides up on top of the keyboard, right over Send.
-document.addEventListener('focusin', (e) => { if (e.target instanceof Element && e.target.matches('input, textarea')) document.body.classList.add('typing'); });
-document.addEventListener('focusout', () => { setTimeout(() => { const a = document.activeElement; if (!(a && a.matches('input, textarea'))) document.body.classList.remove('typing'); }, 0); });
+document.addEventListener('focusin', syncTyping);
+document.addEventListener('focusout', () => { setTimeout(syncTyping, 0); });
 document.addEventListener('animationend', (e) => { if (e.target instanceof Element && e.animationName === 'tap-pop') e.target.classList.remove('tap'); });
 /** A form's answer didn't make sense (empty, not a number): shake it and buzz twice. @param {HTMLElement} el */
 function nope(el) {
@@ -267,8 +317,7 @@ gameView.addEventListener('click', (e) => {
   const b = hit(e.target, '[data-send]');
   if (!b || b.disabled) return;
   window.Rumpus.haptic(12); // every answer tap is felt
-  b.classList.add('sent');
-  for (const x of /** @type {NodeListOf<HTMLButtonElement>} */ (gameView.querySelectorAll('[data-send]'))) x.disabled = true;
+  lockSends(b);
   const payload = JSON.parse(b.dataset.send);
   const ddOn = gameView.querySelector('[data-dd][aria-pressed="true"]');
   if (ddOn) payload.double = true;
@@ -285,7 +334,7 @@ if (seatParam) {
   history.replaceState(null, '', '/play');
 }
 nickInput.value = store('rumpus.nick') || '';
-if (codeInput.value && !nickInput.value) setTimeout(() => nickInput.focus(), 50);
+if (codeInput.value && !nickInput.value) setTimeout(() => nickInput.focus({ preventScroll: true }), 50);
 
 /** Ask for a seat. `takeover`: "that name is me" — move my seat here from wherever it is open
  * (a private window or another browser has no saved seat to show for it). @param {boolean} [takeover] */
@@ -498,6 +547,8 @@ socket.on('player:joined', (/** @type {any} */ msg) => {
   gameView.hidden = false;
   leaveBtn.hidden = false;
   reactBar.hidden = false;
+  fitReactRoom();
+  syncTyping();
   if (!sameSeat) lastHtml = null;
 });
 socket.on('player:kicked', () => {
@@ -512,7 +563,6 @@ socket.on('player:kicked', () => {
 socket.on('room:stateUpdate', (/** @type {any} */ msg) => {
   // Drawings come once (core/rooms.js sendState): keep them even if this update isn't drawn.
   if (msg && msg.gameState && msg.gameState.images && window.Rumpus.learnPics) window.Rumpus.learnPics(msg.gameState);
-  statesSeen++;
   state = msg; render();
 });
 socket.on('disconnect', () => {
@@ -544,6 +594,8 @@ function showJoin() {
   joinView.hidden = false;
   gameView.hidden = true;
   leaveBtn.hidden = true;
+  fitReactRoom();
+  syncTyping();
 }
 
 function showMessage(/** @type {any} */ html) {
@@ -557,6 +609,8 @@ function showMessage(/** @type {any} */ html) {
   leaveBtn.hidden = true;
   reactBar.hidden = true;
   lastHtml = null;
+  fitReactRoom();
+  syncTyping();
 }
 
 function myScore() {
@@ -618,7 +672,7 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
         ? '<p class="error">That\'s the real answer! Write a convincing fake instead. (Finding it in the vote won\'t score this round.)</p>' : '';
       return `<p class="round-tag">Round ${g.round} of ${g.totalRounds}</p><h2 class="prompt">${esc(g.prompt)}</h2>
         <p>Make up a fake answer to fool everyone:</p>${oops}
-        <form class="text-form"><input name="text" maxlength="120" autocomplete="off" placeholder="Your convincing lie…" required>
+        <form class="text-form" data-key="fib-bluff-form"><input name="text" maxlength="120" autocomplete="off" placeholder="Your convincing lie…" required>
         <button type="submit">Send it</button></form>`;
     }
     case 'fib-choose':
@@ -644,25 +698,51 @@ const PAGE = Math.random().toString(36).slice(2, 8);
 let retry = null;
 /** In our seat on the current link (false from a disconnect until the TV says we're back). */
 let seated = false;
-/** State updates heard so far (a tap that changed nothing on the TV's side brings none). */
-let statesSeen = 0;
-/** The buttons and forms of this screen usable again (a tap disables them all until the TV answers). */
+/** Incremented whenever this phone's game screen actually changes (not unrelated global updates). */
+let screenRev = 0;
+/** Controls this tap disabled, so unlockSends only restores those (not renderer-disabled ones). @type {HTMLButtonElement[] | null} */
+let tapLocked = null;
+/** Lock this screen's usable answer buttons for a tap, remembering exactly which ones it disabled. @param {HTMLButtonElement} b */
+function lockSends(b) {
+  b.classList.add('sent');
+  const locked = [];
+  for (const x of /** @type {NodeListOf<HTMLButtonElement>} */ (gameView.querySelectorAll('[data-send]'))) {
+    if (x.disabled) continue;
+    x.disabled = true;
+    locked.push(x);
+  }
+  tapLocked = locked;
+}
+/** The buttons and forms of this screen usable again (only controls this tap locked, plus forms it sent). */
 function unlockSends() {
-  for (const x of /** @type {NodeListOf<HTMLButtonElement>} */ (gameView.querySelectorAll('[data-send]'))) { x.disabled = false; x.classList.remove('sent'); }
+  if (tapLocked) for (const x of tapLocked) { x.disabled = false; x.classList.remove('sent'); }
+  tapLocked = [];
   for (const x of /** @type {NodeListOf<HTMLButtonElement>} */ (gameView.querySelectorAll('form button.sent'))) { x.classList.remove('sent'); x.textContent = (x.dataset && x.dataset.label) || 'Send it'; }
 }
 /** Send an answer/tap. The TV confirms it; until then the screen says "Sending…", and if the
- * confirmation never comes (the link dropped) the buttons come back so it can be tapped again. */
-function send(/** @type {any} */ payload) {
+ * confirmation never comes (the link dropped) the buttons come back so it can be tapped again.
+ * `onResult(ok)` lets a game clear drafts/show success only after the server really took it. */
+/** @param {any} payload @param {(ok: boolean) => void} [onResult] */
+function send(payload, onResult) {
   const seq = ++sendSeq;
   const screen = lastScreenKey;
-  const seen = statesSeen;
+  const rev = screenRev;
+  let answered = false;
+  /** @param {boolean} ok */
+  const finish = (ok) => { if (answered) return; answered = true; if (onResult) onResult(ok); };
+  // A send before any rendered screen has claimed its controls: let this send own the controls on
+  // screen so a failed send can restore them.
+  if (tapLocked === null) {
+    const all = /** @type {HTMLButtonElement[]} */ ([.../** @type {NodeListOf<HTMLButtonElement>} */ (gameView.querySelectorAll('[data-send]'))]);
+    if (all.length && all.every((x) => x.disabled)) tapLocked = all;
+  }
   // Not seated on a live link (offline, or reconnected but not yet back in the seat): don't send. The
   // transport would hold it and deliver it ahead of the rejoin, where it was turned down anyway.
   if (!seated || !socket.connected) {
     unlockSends();
     banner.textContent = 'Not connected to the TV — tap again when it\'s back';
     banner.hidden = false;
+    finish(false);
     return;
   }
   // The same tap again on the same screen after its confirmation got lost: the same id, so the TV
@@ -675,14 +755,15 @@ function send(/** @type {any} */ payload) {
   socket.timeout(6000).emit('player:submit', { payload, sid, at }, (/** @type {any} */ err, /** @type {any} */ res) => {
     clearTimeout(slow);
     if (err) retry = { key, sid };
+    finish(!err && !!res && res.ok === true);
     if (seq !== sendSeq) return;
     document.body.classList.remove('sending');
     if (screen !== lastScreenKey || ended) return;
     if (!err && res && res.ok) {
       // Taken, but nothing on the TV's side changed (the same hunch twice, a tap that was a no-op):
-      // no new state comes, so nothing redraws this screen — its buttons would stay dead (the Snoop
-      // lost the once-a-game power). The update, if any, comes before the ack; allow a moment more.
-      if (statesSeen === seen) window.setTimeout(() => { if (seq === sendSeq && screen === lastScreenKey && statesSeen === seen && !ended) unlockSends(); }, 400);
+      // no new screen state comes, so nothing redraws this screen — its buttons would stay dead (the
+      // Snoop lost the once-a-game power). The update, if any, comes before the ack; allow a moment more.
+      if (screenRev === rev) window.setTimeout(() => { if (seq === sendSeq && screen === lastScreenKey && screenRev === rev && !ended) unlockSends(); }, 400);
       return;
     }
     unlockSends();
@@ -712,6 +793,7 @@ function render() {
     return showMessage('<h1>Room closed</h1><p>The host ended the room. <a href="/play">Join another</a></p>');
   }
   if (!state || !me) return;
+  if (tapLocked === null) tapLocked = []; // rendered screens own their disabled controls from here
   const g = state.gameState || {};
   const you = state.you || {};
   window.Rumpus.setState(state);
@@ -771,17 +853,20 @@ function render() {
   // A new prompt/question is a new screen (fresh, empty answer box) even within the same phase:
   // Campfire Quips asks two prompts in one phase, and a skipped question keeps the phase.
   const screenKey = [state.phase, g.round, g.step, g.chainIndex, g.subject, g.promptNumber, g.matchIndex, g.revealIndex, g.skipSeq,
+    g.gameId === 'telephone' ? (you.submitted ? 'sent' : 'wait') : '',
     typeof g.prompt === 'string' ? g.prompt : '', typeof g.question === 'string' ? g.question : ''].join('|');
+  const screenChanged = screenKey !== lastScreenKey;
+  const htmlChanged = html !== lastHtml;
   // A patch in place (morph) keeps what's typed and running, but a game's bind() wires listeners to
   // the controls it found: if the update adds, removes or repurposes a control, morph would leave new
   // buttons with no listener (a tap that does nothing). Then the screen is rebuilt and bound again —
   // keeping what was typed — instead of patched.
-  const sameScreen = screenKey === lastScreenKey && lastHtml !== null;
-  const sig = html === lastHtml ? lastControls : controlsOf(html);
-  if (html !== lastHtml && sameScreen && sig === lastControls) {
+  const sameScreen = !screenChanged && lastHtml !== null;
+  const sig = htmlChanged ? controlsOf(html) : lastControls;
+  if (htmlChanged && sameScreen && sig === lastControls) {
     morph(gameView, html);
     lastHtml = html;
-  } else if (html !== lastHtml) {
+  } else if (htmlChanged) {
     const kept = sameScreen ? keepInputs() : null;
     document.body.classList.remove('sending');
     lastScreenKey = screenKey;
@@ -798,8 +883,15 @@ function render() {
     bind(g);
     if (kept) kept();
     const first = gameView.querySelector('form input');
-    if (!kept && first && !('ontouchstart' in window)) /** @type {HTMLInputElement} */ (first).focus();
+    if (!kept && first && !('ontouchstart' in window)) /** @type {HTMLInputElement} */ (first).focus({ preventScroll: true });
+  } else if (screenChanged) {
+    lastScreenKey = screenKey;
   }
+  // Reset scroll only for a new server screen (not a local rebuild, e.g. picking Twotruths calls).
+  if (screenChanged) window.scrollTo(0, 0);
+  if (screenChanged || htmlChanged) screenRev++;
+  syncTyping();
+  fitReactRoom();
   countdown(g.endsAt, '#phone-timer', (/** @type {number} */ left) => { if (left <= 0) renderStatus(); });
   if (state.phase !== 'lobby') lobbyMaker.hidden = true;
   renderPace();
@@ -837,7 +929,7 @@ function keepInputs() {
       const v = vals[i];
       if (!v || v.name !== fieldKey(f)) return;
       if (v.value && f.type !== 'checkbox' && f.type !== 'radio') f.value = v.value;
-      if (v.focus) f.focus();
+      if (v.focus) f.focus({ preventScroll: true });
     });
     [...gameView.querySelectorAll('details')].forEach((d, i) => { if (opened[i] !== undefined) /** @type {HTMLDetailsElement} */ (d).open = opened[i]; });
   };
@@ -906,6 +998,7 @@ paceBar.addEventListener('click', (e) => {
 function bind(/** @type {any} */ g) {
   const impl = games[g.gameId];
   // rerender(): a renderer changed local UI state (e.g. picked a spell, now picks a target).
-  const rerender = () => { lastHtml = null; render(); };
-  if (impl && impl.bind) impl.bind(gameView, { send, sendFast, state, rerender, onCleanup: (/** @type {() => void} */ fn) => cleanups.push(fn) });
+  // render() recomputes the HTML anyway; keeping lastHtml lets same controls morph in place.
+  const rerender = () => render();
+  if (impl && impl.bind) impl.bind(gameView, { send, sendFast, state, rerender, formSent, onCleanup: (/** @type {() => void} */ fn) => cleanups.push(fn) });
 }

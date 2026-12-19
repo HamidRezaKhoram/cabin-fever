@@ -44,9 +44,17 @@ function installProbe() {
   if (w.__bot) return;
   const bot = w.__bot = { mut: 0, out: 0, refused: [], sent: [] };
   const gv = document.getElementById('game-view');
+  /** Class names that matter for a screen state change (the generic tap squish is feedback, not state). */
+  const stateClass = (/** @type {string | null} */ v) => (v || '').split(/\s+/).filter((c) => c && c !== 'tap').sort().join(' ');
   new MutationObserver((list) => {
-    for (const m of list) if (!(m.type === 'attributes' && m.attributeName === 'class')) bot.mut++;
-  }).observe(gv, { subtree: true, childList: true, characterData: true, attributes: true });
+    for (const m of list) {
+      if (m.type === 'attributes' && m.attributeName === 'class') {
+        // A selection toggle can change only the selected buttons' classes (Real ↔ Made up, still
+        // "Lock in 1/4"): that is a real reaction, unlike the generic pointerdown `.tap` class.
+        if (stateClass((/** @type {Element} */ (m.target)).getAttribute('class')) !== stateClass(m.oldValue)) bot.mut++;
+      } else bot.mut++;
+    }
+  }).observe(gv, { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true });
   const sock = new Function('return socket')();
   bot.tapsSent = 0;
   sock.onAnyOutgoing((ev, msg) => {
@@ -104,7 +112,7 @@ function plan() {
   // A form to fill (answers, guesses, notes, replies).
   const form = q('form').find((f) => f.querySelector('input:not([type=hidden]), textarea') && !f.querySelector('button.sent'));
   const buttons = q('button:not(:disabled), [data-send]:not(:disabled)').filter((b) =>
-    !b.matches('[data-lobby-maker], [data-shy], [data-team], [data-rate], [data-dd], [data-cr-to=""], [data-takeback], .ghost-btn[data-fill], #scribble-send, #draw-done, [data-hold], summary *') && !b.closest('form, .draw-tools, #lobby-maker'));
+    !b.matches('[data-lobby-maker], [data-shy], [data-team], [data-rate], [data-dd], [data-cr-to=""], [data-takeback], .ghost-btn[data-fill], #scribble-send, #draw-done, [data-hold], [data-tt].on, summary *') && !b.closest('form, .draw-tools, #lobby-maker'));
   const scribble = one('#scribble-pad canvas');
   const r = Math.random();
   if (scribble && one('#scribble-send') && (w.__bot.scribbled || 0) < 1) return { ...info, kind: 'doodle', canvas: mark(scribble), done: mark(one('#scribble-send')) };
@@ -184,6 +192,124 @@ function plan() {
     assert.ok(ua.some((u) => /Android/.test(u)) && ua.some((u) => /iPhone/.test(u)), 'both kinds of phone are in the room');
     await host('host:settings', { rounds: 1 });
     await host('host:settings', { timerScale: 0.6 });
+  });
+
+  await check('phone UI: only real text fields hide the emoji bar; haptics and checkboxes leave it stable', async () => {
+    for (const ph of phones) {
+      const p = ph.page;
+      const r = await p.evaluate(async () => {
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const bar = /** @type {HTMLElement} */ (document.getElementById('react-bar'));
+        const gv = /** @type {HTMLElement} */ (document.getElementById('game-view'));
+        const reactPx = () => parseFloat(getComputedStyle(document.body).getPropertyValue('--react-h') || '0');
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        await wait(20);
+        const before = { h: bar.offsetHeight, vis: getComputedStyle(bar).visibility, react: reactPx() };
+        window.Rumpus.haptic(8);
+        await wait(20);
+        const afterHaptic = {
+          typing: document.body.classList.contains('typing'),
+          vis: getComputedStyle(bar).visibility,
+          activeHaptic: !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.haptic-switch')),
+        };
+        const cb = document.createElement('input'); cb.type = 'checkbox'; cb.style.cssText = 'position:fixed;top:4px;left:4px;z-index:99999';
+        gv.appendChild(cb); cb.focus();
+        const afterCheckbox = { typing: document.body.classList.contains('typing'), vis: getComputedStyle(bar).visibility };
+        cb.blur(); cb.remove();
+        const ti = document.createElement('input'); ti.type = 'text'; ti.style.cssText = 'position:fixed;top:4px;left:4px;z-index:99999';
+        gv.appendChild(ti); ti.focus();
+        const whileTyping = { typing: document.body.classList.contains('typing'), vis: getComputedStyle(bar).visibility, h: bar.offsetHeight, react: reactPx() };
+        ti.blur(); ti.remove();
+        await wait(40);
+        const afterBlur = { typing: document.body.classList.contains('typing'), vis: getComputedStyle(bar).visibility, react: reactPx() };
+        return { before, afterHaptic, afterCheckbox, whileTyping, afterBlur };
+      });
+      assert.deepStrictEqual(r.afterHaptic.typing, false, `${ph.name}: haptic leaves typing off`);
+      assert.strictEqual(r.afterHaptic.activeHaptic, false, `${ph.name}: hidden haptic switch is not left focused`);
+      assert.strictEqual(r.afterHaptic.vis, 'visible', `${ph.name}: haptic leaves the emoji bar visible`);
+      assert.strictEqual(r.afterCheckbox.typing, false, `${ph.name}: checkbox focus is not typing`);
+      assert.strictEqual(r.afterCheckbox.vis, 'visible', `${ph.name}: checkbox leaves the emoji bar visible`);
+      assert.strictEqual(r.whileTyping.typing, true, `${ph.name}: text field sets typing`);
+      assert.strictEqual(r.whileTyping.vis, 'hidden', `${ph.name}: typing hides the emoji bar`);
+      assert.strictEqual(r.whileTyping.h, r.before.h, `${ph.name}: hiding keeps the bar's measured height`);
+      assert.ok(Math.abs(r.whileTyping.react - r.before.h) < 1, `${ph.name}: --react-h stays the bar height while typing`);
+      assert.strictEqual(r.afterBlur.typing, false, `${ph.name}: blur clears typing`);
+      assert.strictEqual(r.afterBlur.vis, 'visible', `${ph.name}: blur brings the bar back`);
+    }
+  });
+
+  await check('Send: first tap sends once and keeps focus; dragging on Send does not submit', async () => {
+    for (const ph of phones) {
+      const p = ph.page;
+      await p.evaluate(() => {
+        const w = /** @type {any} */ (window);
+        const f = document.createElement('form'); f.id = '__send-probe';
+        f.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;background:#fff;padding:4px';
+        f.innerHTML = '<input name="text" autocomplete="off"><button type="submit">Send</button>';
+        w.__sendSubmits = 0; w.__sendClicks = 0;
+        f.addEventListener('submit', (e) => { e.preventDefault(); w.__sendSubmits++; });
+        f.querySelector('button').addEventListener('click', () => { w.__sendClicks++; });
+        document.body.appendChild(f);
+      });
+      const input = p.locator('#__send-probe input');
+      const btn = p.locator('#__send-probe button');
+      await input.fill('keyboard stays open');
+      const box = await btn.boundingBox();
+      await p.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await p.waitForTimeout(60);
+      const tapped = await p.evaluate(() => {
+        const w = /** @type {any} */ (window);
+        return { submits: w.__sendSubmits, clicks: w.__sendClicks, focus: document.activeElement && document.activeElement.tagName, typing: document.body.classList.contains('typing') };
+      });
+      assert.deepStrictEqual(tapped, { submits: 1, clicks: 0, focus: 'INPUT', typing: true }, `${ph.name}: first Send tap submits exactly once without closing the keyboard`);
+      await p.evaluate(() => {
+        const w = /** @type {any} */ (window);
+        w.__sendSubmits = 0; w.__sendClicks = 0;
+        const b = /** @type {HTMLButtonElement} */ (document.querySelector('#__send-probe button'));
+        const r = b.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const init = { bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: true, pointerId: 319, clientX: x, clientY: y };
+        b.dispatchEvent(new PointerEvent('pointerdown', init));
+        b.dispatchEvent(new PointerEvent('pointerup', { ...init, clientX: x + 40, clientY: y + 20 }));
+        b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x + 40, clientY: y + 20 }));
+      });
+      await p.waitForTimeout(30);
+      const dragged = await p.evaluate(() => { const w = /** @type {any} */ (window); return { submits: w.__sendSubmits, clicks: w.__sendClicks }; });
+      assert.deepStrictEqual(dragged, { submits: 0, clicks: 0 }, `${ph.name}: dragging away on Send must not submit`);
+      await p.evaluate(() => {
+        const f = document.getElementById('__send-probe');
+        const i = f && f.querySelector('input'); if (i instanceof HTMLElement) i.blur();
+        if (f) f.remove();
+      });
+      await p.waitForTimeout(100);
+    }
+  });
+
+  await check('drawing: an active first stroke is real; tools are 48 px; minigame buttons cannot pan the page', async () => {
+    for (const ph of phones) {
+      const r = await ph.page.evaluate(() => {
+        const gv = /** @type {HTMLElement} */ (document.getElementById('game-view'));
+        const host = document.createElement('div'); host.id = '__draw-probe';
+        host.style.cssText = 'position:fixed;left:0;top:0;width:280px;z-index:99999;background:#fff';
+        gv.appendChild(host);
+        const pad = window.Rumpus.drawPad(host);
+        const cv = /** @type {HTMLCanvasElement} */ (host.querySelector('canvas'));
+        cv.setPointerCapture = () => {};
+        const rc = cv.getBoundingClientRect();
+        cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 77, isPrimary: true, clientX: rc.left + 20, clientY: rc.top + 20 }));
+        const emptyMidStroke = pad.isEmpty();
+        const image = pad.toDataURL();
+        const tools = [...host.querySelectorAll('.draw-tools button')].map((b) => { const x = b.getBoundingClientRect(); return { w: x.width, h: x.height }; });
+        host.remove();
+        const mg = document.createElement('button'); mg.className = 'mg-big'; gv.appendChild(mg);
+        const touchAction = getComputedStyle(mg).touchAction; mg.remove();
+        return { emptyMidStroke, image: image.slice(0, 23), minW: Math.min(...tools.map((x) => x.w)), minH: Math.min(...tools.map((x) => x.h)), touchAction };
+      });
+      assert.strictEqual(r.emptyMidStroke, false, `${ph.name}: active first stroke is not blank`);
+      assert.ok(r.image.startsWith('data:image/jpeg'), `${ph.name}: active stroke serializes to an image`);
+      assert.ok(r.minW >= 48 && r.minH >= 48, `${ph.name}: drawing tools are at least 48×48 (${r.minW}×${r.minH})`);
+      assert.strictEqual(r.touchAction, 'none', `${ph.name}: live minigame buttons do not pan the page`);
+    }
   });
 
   /** Tap the centre of a marked element with a finger, checking nothing covers it. @param {any} page @param {string} id */
@@ -278,7 +404,10 @@ function plan() {
         const ok = await p.locator(`[data-bot="${a.btn}"]`).evaluate((/** @type {Element} */ b) => {
           const r = b.getBoundingClientRect();
           const act = document.activeElement;
-          b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+          const init = { bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: true, pointerId: 217, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+          b.dispatchEvent(new PointerEvent('pointerdown', init));
+          b.dispatchEvent(new PointerEvent('pointerup', init));
+          b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: init.clientX, clientY: init.clientY }));
           return `typing in ${act ? act.tagName.toLowerCase() : 'nothing'}, now focused: ${document.activeElement ? document.activeElement.tagName.toLowerCase() + '.' + document.activeElement.className : 'nothing'}`;
         }).catch(() => null);
         if (!ok) return;
@@ -294,6 +423,8 @@ function plan() {
         }
         await p.waitForTimeout(100);
       }
+      await p.waitForTimeout(120);
+      assert.strictEqual((await probe(p)).out, before.out + 1, `${what}: the first Send tap submits exactly once (including its trailing click)`);
     } else if (a.kind === 'draw' || a.kind === 'doodle') {
       await scrawl(p, a.canvas);
       if (!(await fingerAt(p, a.done))) return;

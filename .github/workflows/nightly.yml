@@ -1,5 +1,6 @@
 # Nightly (and on demand): the slow and the random checks — too slow or noisy for every push.
-#   load-harsh → bad Wi-Fi (netem delay + loss) and a server starved to 1/4 CPU (scripts/load-harsh.sh)
+#   load-harsh → Wi-Fi delay/jitter performance, packet-loss correctness, and a server starved to
+#                1/4 CPU (scripts/load-harsh.sh)
 #   chaos      → chaos phones with 3 fresh seeds; a failure prints SEED=… so it can be replayed:
 #                SEED=<n> BOT_GAMES=all node --test test/unit/chaos.test.js
 #   flakes     → the whole unit suite 3 times; a test that fails once is flaky: fix the race

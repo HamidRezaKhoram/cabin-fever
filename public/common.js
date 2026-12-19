@@ -323,6 +323,17 @@ window.Rumpus = /** @type {RumpusNS} */ (/** @type {unknown} */ (Object.assign(w
   // system "tick" by flipping a hidden switch control (Safari 17.4+ plays a haptic for it).
   /** @type {HTMLLabelElement | null} */
   let iosSwitch = null;
+  /** Input types that take typed text (not checkboxes, radios, ranges or other non-text controls). */
+  const TEXT_INPUT_TYPES = new Set(['text', 'search', 'email', 'number', 'password', 'tel', 'url']);
+  /** A real, visible text-entry control (not a hidden control, checkbox, radio or non-text input). @param {Element | null} el */
+  function isTextEntry(el) {
+    if (!(el instanceof HTMLElement)) return false;
+    if (el.hidden || el.closest('[hidden]') || el.closest('.haptic-switch')) return false;
+    if (!(el instanceof HTMLTextAreaElement) && !(el instanceof HTMLInputElement && TEXT_INPUT_TYPES.has(el.type))) return false;
+    if (el.getClientRects().length === 0) return false;
+    const cs = getComputedStyle(el);
+    return cs.visibility !== 'hidden' && cs.display !== 'none';
+  }
   /** @param {number | number[]} pattern ms (or on/off pattern) */
   function haptic(pattern) {
     try {
@@ -337,12 +348,19 @@ window.Rumpus = /** @type {RumpusNS} */ (/** @type {unknown} */ (Object.assign(w
       }
       // Flipping the switch moves the focus to it: with a text field open, that closed the keyboard on
       // the first touch of "Send" and the answer didn't go (it went on the second tap). While typing,
-      // no tick (the keyboard clicks on its own); otherwise the focus is put back where it was.
+      // no tick (the keyboard clicks on its own); otherwise the focus is put back where it was, and
+      // the hidden switch is blurred when there was nothing to go back to.
       const tick = () => {
         const was = document.activeElement;
-        if (!iosSwitch || (was && was.matches('input:not([type=checkbox]), textarea, select'))) return;
+        if (!iosSwitch || isTextEntry(was) || (was instanceof HTMLSelectElement)) return;
         iosSwitch.click();
-        if (was instanceof HTMLElement && was !== document.activeElement && was !== document.body) was.focus({ preventScroll: true });
+        const now = document.activeElement;
+        if (was instanceof HTMLElement && was !== document.body && was.isConnected && was !== now && !iosSwitch.contains(was)) {
+          was.focus({ preventScroll: true });
+        }
+        const after = document.activeElement;
+        if (after instanceof HTMLElement && iosSwitch.contains(after)) after.blur(); // never leave the hidden switch focused
+
       };
       tick();
       // A "double" buzz for a miss.

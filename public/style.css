@@ -327,7 +327,7 @@ body.play { min-height: 100vh; padding-bottom: 78px; }
 .swatches { display: flex; gap: 6px; flex-wrap: wrap; }
 .swatch { width: 34px; height: 34px; padding: 0; box-shadow: 0 0 0 2px var(--edge); }
 .swatch.on { box-shadow: 0 0 0 2px var(--edge), 0 0 0 5px var(--accent2); }
-.draw-row { display: flex; gap: 8px; margin-top: 10px; }
+.draw-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .draw-row button { padding: 8px 10px 11px; font-size: 10px; }
 .size { background: var(--panel); display: grid; place-items: center; width: 48px; }
 .size.on { background: var(--accent2); }
@@ -347,9 +347,9 @@ body.play { min-height: 100vh; padding-bottom: 78px; }
 .react-bar button { font-size: 24px; padding: 4px 0 6px; }
 /* Room under the fixed emoji bar for the last control, measured (play.js sets --react-h): a fixed
    120px left the Send / Reply buttons under the bar on an iPhone, where the bar is about that tall. */
-body.play { padding-bottom: calc(var(--react-h, 130px) + 28px + env(safe-area-inset-bottom, 0px)); }
+body.play { padding-bottom: calc(var(--react-h, 130px) + 28px); }
 .react-bar { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
-body.play.typing .react-bar { display: none; } /* typing: it would ride up over the Send button (play.js) */
+body.play.typing .react-bar { visibility: hidden; } /* typing: it would ride up over the Send button (play.js); visibility keeps the measured height */
 
 /* ---------- v3: game-feel extras ---------- */
 .now-playing { position: fixed; left: 16px; bottom: 16px; z-index: 48; pointer-events: none; background: rgba(36,31,61,0.95); color: var(--accent2); padding: 8px 14px; font-size: 22px;
@@ -504,7 +504,7 @@ body.play .vote-btn, body.play .hand-btn { font-size: clamp(20px, 5.6vw, 30px); 
 /* ---------- v8: Minigame Mayhem ---------- */
 .mg-title { font-size: max(28px, 8vh); text-align: center; }
 .mg-rule { text-align: center; }
-.mg-big { width: 100%; min-height: 46vh; font-size: clamp(28px, 10vw, 56px); touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.mg-big { width: 100%; min-height: 46vh; font-size: clamp(28px, 10vw, 56px); touch-action: none; user-select: none; -webkit-user-select: none; }
 .mg-big.tap { background: var(--accent2); color: #14121f; }
 .mg-big.wait { background: var(--danger); color: #fff; }
 .mg-big.go { background: var(--accent2); color: #14121f; }
@@ -1021,6 +1021,7 @@ body.calm .shake { animation: none !important; }
 /* Phones: everything you tap is ≥ 48 px (Material 48 dp, Apple 44 pt; Cottage Lab checks it). A checkbox
    is tapped through its whole label row. */
 body.play #game-view button, body.play #game-view select { min-height: 48px; }
+body.play .draw-tools button, body.play #game-view .draw-tools button { min-width: 48px; min-height: 48px; }
 body.play .swatch { width: 48px; height: 48px; }
 body.play #game-view .toggle { min-height: 48px; }
 body.play #game-view .toggle input { width: 28px; height: 28px; }

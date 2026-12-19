@@ -24,8 +24,10 @@ async function remoteServer(_env) {
 }
 
 const N = 12; // MAX_PLAYERS
-// scripts/load-harsh.sh adds a bad-Wi-Fi link or a starved server: latency budgets grow by
-// LOAD_SLACK_MS and the TV frame-rate floor drops to LOAD_MIN_FPS for those runs.
+// scripts/load-harsh.sh adds a delayed, jittering link or a starved server: latency budgets grow
+// by LOAD_SLACK_MS and the TV frame-rate floor drops to LOAD_MIN_FPS for those runs. Random packet
+// loss is separate (test/packet-loss.js): TCP retransmissions make its p99 a link property, not a
+// stable server budget; the loss run still enforces p95 and exact delivery/de-duplication.
 const SLACK = parseInt(process.env.LOAD_SLACK_MS || '0', 10);
 const MIN_FPS = parseFloat(process.env.LOAD_MIN_FPS || '27');
 /** @param {number[]} xs @param {number} q */
@@ -50,8 +52,9 @@ test('tap storm: 12 phones mashing — fan-out and tap acks stay fast, updates s
     const seen = new Map();
     const mark = (/** @type {string} */ k) => { if (!seen.has(k)) seen.set(k, Date.now()); return seen.get(k); };
     h.sock.on('room:stateUpdate', (s) => { mark(s.phase + '/' + (s.gameState && s.gameState.round)); });
-    for (const p of ps) {
+    for (const [i, p] of ps.entries()) {
       const got = new Set();
+      let last = null;
       p.sock.on('room:stateUpdate', (s) => {
         sizes.push(JSON.stringify(s).length);
         const k = s.phase + '/' + (s.gameState && s.gameState.round);
@@ -61,23 +64,26 @@ test('tap storm: 12 phones mashing — fan-out and tap acks stay fast, updates s
         lags.push(Date.now() - t0);
         if (s.phase === 'trivia-question' && !s.you.answered) {
           const t1 = Date.now();
-          p.sock.emit('player:submit', { payload: { choice: 0 } }, () => acks.push(Date.now() - t1));
+          last = { payload: { choice: 0 }, sid: `load:${i}:${s.gameState.round}` };
+          p.sock.emit('player:submit', last, () => acks.push(Date.now() - t1));
         }
         if (s.phase === 'trivia-category' && s.you.isChooser) p.submit({ choice: 0 });
       });
-      // The mashing: duplicate taps (ignored by the game, still acked) and keep-warm pings.
-      timers.push(setInterval(() => p.sock.emit('player:submit', { payload: { choice: 1 } }, () => {}), 50));
+      // Repeating the latest id is always a duplicate, even if it arrives after the next question
+      // starts. A fresh choice here could beat the measured tap and answer that question instead.
+      timers.push(setInterval(() => { if (last) p.sock.emit('player:submit', last, () => {}); }, 50));
       timers.push(setInterval(() => p.sock.volatile.emit('k'), 200));
     }
     await perf(srv, true);
     h.emit('host:startGame', { gameId: 'trivia' });
     await h.phase('gameover', 60000);
+    await until(() => acks.length >= N * 8, 'all 96 tap acknowledgements', 10000);
     const pf = await perf(srv);
     const fan95 = pct(lags, 0.95), fan99 = pct(lags, 0.99), ack95 = pct(acks, 0.95), ack99 = pct(acks, 0.99);
     const avg = Math.round(sizes.reduce((a, b) => a + b, 0) / sizes.length);
     if (process.env.LOAD_REPORT) report(`tap storm — fan-out p95 ${fan95} / p99 ${fan99} ms, tap ack p95 ${ack95} / p99 ${ack99} ms, phone update avg ${avg} B, server loop p99 ${pf.loopP99} ms (max ${pf.loopMax}), RSS ${pf.rssMb} MB`);
     assert.ok(lags.length >= N * 8, `measured ${lags.length} deliveries`);
-    assert.ok(acks.length >= N * 4, `measured ${acks.length} taps`);
+    assert.strictEqual(acks.length, N * 8, `measured ${acks.length} taps`);
     assert.ok(fan95 <= 100 + SLACK && fan99 <= 250 + SLACK, `fan-out p95 ${fan95} ms, p99 ${fan99} ms`);
     assert.ok(ack95 <= 60 + SLACK && ack99 <= 150 + SLACK, `tap round trip p95 ${ack95} ms, p99 ${ack99} ms`);
     assert.ok(avg <= 3000, `phone updates average ${avg} bytes (no game list on phones)`);

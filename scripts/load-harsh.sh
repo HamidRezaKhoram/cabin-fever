@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Harsh load runs on top of the normal one in test/unit/load.test.js (which test-all.sh runs):
-#   1. bad Wi-Fi — 15 ms ± 10 ms each way and 1% packet loss (tc netem, inside the container)
-#   2. starved server — the server alone gets 1/4 of a CPU core (the phones get the rest)
+#   1. delayed, jittering Wi-Fi — 15 ms ± 10 ms each way; all the normal performance budgets apply
+#   2. packet loss — the same link plus 1% loss; reliable answers/retries must arrive and count once
+#   3. starved server — the server alone gets 1/4 of a CPU core (the phones get the rest)
 # Each prints its numbers and enforces looser budgets. Not part of test-all.sh: it takes ~2 min.
-# Note on (2): container CPU limits come in 100 ms slices, so a throttled server pauses up to
+# Note on (3): container CPU limits come in 100 ms slices, so a throttled server pauses up to
 # ~75 ms at a time — rougher than a steadily slow machine like a Raspberry Pi.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -20,10 +21,15 @@ run_node "$NODE_IMG" sh -c '[ -d node_modules/socket.io-client ] || npm install 
 step "normal"
 run_node -e LOAD_REPORT=1 "$NODE_IMG" node --test --test-reporter=tap test/unit/load.test.js | grep -E '^# (\\# load|pass|fail)|^not ok|error:'
 
-step "bad Wi-Fi: 15±10 ms each way, 1% loss"
+step "bad Wi-Fi delay and jitter: 15±10 ms each way"
+run_node --cap-add NET_ADMIN -e LOAD_REPORT=1 -e LOAD_SLACK_MS=120 "$NODE_IMG" sh -c '
+  apk add -q iproute2-tc >/dev/null 2>&1 && tc qdisc add dev lo root netem delay 15ms 10ms distribution normal &&
+  node --test --test-reporter=tap test/unit/load.test.js' | grep -E '^# (\\# load|pass|fail)|^not ok|error:'
+
+step "bad Wi-Fi packet loss: 15±10 ms each way, 1% loss"
 run_node --cap-add NET_ADMIN -e LOAD_REPORT=1 -e LOAD_SLACK_MS=120 "$NODE_IMG" sh -c '
   apk add -q iproute2-tc >/dev/null 2>&1 && tc qdisc add dev lo root netem delay 15ms 10ms distribution normal loss 1% &&
-  node --test --test-reporter=tap test/unit/load.test.js' | grep -E '^# (\\# load|pass|fail)|^not ok|error:'
+  node --test --test-reporter=tap test/packet-loss.js' | grep -E '^# (\\# load|pass|fail)|^not ok|error:'
 
 step "starved server: 0.25 CPU"
 fail=0

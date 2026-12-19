@@ -17,7 +17,7 @@
         <div class="swatches">${COLORS.map((c, i) =>
           `<button type="button" class="swatch${i === 0 ? ' on' : ''}" data-color="${c}" style="background:${c}" aria-label="color ${c}"></button>`).join('')}</div>
         <div class="draw-row">
-          ${SIZES.map((s, i) => `<button type="button" class="size${i === 1 ? ' on' : ''}" data-size="${s}"><span style="width:${Math.max(4, s / 1.5)}px;height:${Math.max(4, s / 1.5)}px"></span></button>`).join('')}
+          ${SIZES.map((s, i) => `<button type="button" class="size${i === 1 ? ' on' : ''}" data-size="${s}" aria-label="Brush size ${i + 1}"><span style="width:${Math.max(4, s / 1.5)}px;height:${Math.max(4, s / 1.5)}px"></span></button>`).join('')}
           <button type="button" class="tool-btn" data-act="undo">Undo</button>
           <button type="button" class="tool-btn" data-act="clear">Clear</button>
         </div>
@@ -100,7 +100,8 @@
     });
     redraw();
     return {
-      isEmpty: () => strokes.length === 0,
+      // An active first stroke counts: tapping Done mid-stroke must not ask "Submit a blank drawing?".
+      isEmpty: () => strokes.length === 0 && !cur,
       toDataURL: (/** @type {number} [size] */ size) => {
         end();
         if (!size) return canvas.toDataURL('image/jpeg', 0.72);

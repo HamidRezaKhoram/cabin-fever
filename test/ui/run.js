@@ -659,10 +659,31 @@ const allPages = t.pages;
     await phones[0].waitForSelector('.text-form input');
     await phones[1].waitForSelector('.text-form input');
     await phones[1].fill('.text-form input', 'half-typed');
+    const beforeOther = await phones[1].evaluate(() => {
+      const field = /** @type {HTMLInputElement} */ (document.querySelector('.text-form input'));
+      const bar = /** @type {HTMLElement} */ (document.getElementById('react-bar'));
+      field.focus(); field.setSelectionRange(4, 4);
+      return { scroll: scrollY, h: bar.offsetHeight };
+    });
     await phones[0].fill('.text-form input', 'banana');
     await phones[0].click('.text-form button');
     await phones[1].waitForTimeout(400);
     assert.strictEqual(await phones[1].inputValue('.text-form input'), 'half-typed');
+    const focused = await phones[1].evaluate(() => {
+      const field = /** @type {HTMLInputElement} */ (document.activeElement);
+      const bar = /** @type {HTMLElement} */ (document.getElementById('react-bar'));
+      return {
+        isField: field && field.matches('.text-form input'), value: field && field.value, caret: field && field.selectionStart,
+        scroll: scrollY, typing: document.body.classList.contains('typing'), barVis: getComputedStyle(bar).visibility,
+        barH: bar.offsetHeight, reactH: parseFloat(getComputedStyle(document.body).getPropertyValue('--react-h') || '0'),
+      };
+    });
+    assert.deepStrictEqual(
+      { isField: focused.isField, value: focused.value, caret: focused.caret, scroll: focused.scroll, typing: focused.typing, barVis: focused.barVis, barH: focused.barH },
+      { isField: true, value: 'half-typed', caret: 4, scroll: beforeOther.scroll, typing: true, barVis: 'hidden', barH: beforeOther.h },
+      'another player\'s submit keeps focus, caret, scroll and the stable hidden reaction bar',
+    );
+    assert.ok(Math.abs(focused.reactH - beforeOther.h) < 1, '--react-h stays measured while typing');
   });
 
   await check('TV fills the screen: the prompt is big (10-foot rule) and content is vertically centred', async () => {

@@ -14,6 +14,16 @@ at 60/s (4× what real phones send); every phone dropping at once and rejoining 
 | Bad Wi-Fi (15±10 ms each way, 1% loss) | 38 ms | 63 ms | 30 fps, gap p99 79 ms | 198 ms |
 | Server on ¼ CPU core | 2 ms | 3 ms | 29 fps, gap p99 58 ms | 83 ms |
 
+**Packet loss is a correctness check, not a p99 server benchmark.** Random IP packet drops make TCP
+retransmit, and its ordered delivery holds later messages behind the lost one. The resulting tail is
+real phone-visible delay, but its p99 depends on the random drops and TCP's retransmission timer, not
+on how quickly the game server handled them. `load-harsh.sh` therefore runs `load.test.js` with delay
+and jitter for the performance budgets, then runs `test/packet-loss.js` with the same delay/jitter plus
+1% loss. The loss run keeps the p95 acknowledgement budget and additionally requires every answer and
+same-id retry to be acknowledged, every player to be scored exactly once in every round, and the game
+to finish. Its p99/max timings are printed for diagnostics; the normal and delay/jitter p99 budgets are
+unchanged.
+
 CPU profile of the server during the tap storm: busy 0.41 s of 2.8 s (~15% of one core), most of
 it inside socket.io writing frames. Memory ~77 MB. The bad-Wi-Fi row is almost exactly the link
 delay itself, so the server adds nothing noticeable even then.

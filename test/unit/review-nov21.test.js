@@ -320,10 +320,30 @@ test('Loon Call views carry no fresh timestamp (it made every view "changed": fu
   assert.ok(!('serverNow' in game.playerView('p0').gameState));
 }));
 
-test('the drawing pad follows one finger; Clear can be undone', () => {
+test('the drawing pad follows one finger; Clear can be undone; an active first stroke is not blank', () => {
   const src = fs.readFileSync('public/draw.js', 'utf8');
   assert.ok(/e\.pointerId !== curId/.test(src), 'other pointers are ignored');
   assert.ok(/cleared\.push/.test(src) && /cleared\.pop/.test(src), 'Clear is undoable');
+  assert.ok(/isEmpty: \(\) => strokes\.length === 0 && !cur/.test(src), 'a first stroke still under the finger counts');
+});
+
+test('phone interaction guards: real typing only, stable emoji bar, drag-safe Send, 48 px draw tools', () => {
+  const play = fs.readFileSync('public/play.js', 'utf8');
+  const css = fs.readFileSync('public/style.css', 'utf8');
+  assert.ok(/TEXT_INPUT_TYPES[\s\S]*isTextEntry/.test(play) && /function syncTyping/.test(play), 'only visible text fields toggle typing');
+  assert.ok(/\[data-haptic-own\]/.test(play), 'custom game haptics are not replaced by the generic buzz');
+  assert.ok(/data-key="fib-bluff-form"/.test(play), 'Fish Tales keeps its focused form through a truth-collision error');
+  assert.ok(/window\.scrollTo\(0, 0\)/.test(play), 'a new server screen starts at the top');
+  assert.ok(/focus\(\{ preventScroll: true \}\)/.test(play), 'restoring focus does not scroll the phone');
+  assert.ok(!/const rerender = \(\) => \{ lastHtml = null;/.test(play), 'local rerender morphs in place instead of rebuilding the list');
+  assert.ok(/window\.Rumpus\.morph\(lobbyAnimals/.test(play), 'another lobby join does not rebuild the animal grid under a finger');
+  const games = fs.readFileSync('public/games.js', 'utf8');
+  assert.ok(/api\.send\(\{ \[kind\]: value \},[\s\S]{0,80}if \(!ok\) sent = false;/.test(games), 'a failed Lock it in can be retried');
+  assert.ok(/if \(!ok\) return; \/\/ keep the doodle/.test(games), 'a failed doodle send keeps the drawing');
+  assert.match(css, /body\.play\.typing \.react-bar \{ visibility: hidden; \}/, 'hiding the emoji bar keeps its measured space');
+  assert.match(css, /\.mg-big \{[^}]*touch-action: none;/, 'live minigame buttons cannot pan the page');
+  assert.match(css, /body\.play \.draw-tools button, body\.play #game-view \.draw-tools button \{ min-width: 48px; min-height: 48px; \}/);
+  assert.match(css, /\.draw-row \{[^}]*flex-wrap: wrap;/, 'drawing tools wrap on narrow phones');
 });
 
 test('Pages: the highlights page doesn\'t make a phone download the TV\'s whole game; the TV shows a working address', () => {
