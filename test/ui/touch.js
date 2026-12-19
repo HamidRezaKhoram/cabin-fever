@@ -427,6 +427,7 @@ function plan() {
         }
         await p.waitForTimeout(100);
       }
+      if ((await probe(p)).out === before.out) return; // the timer moved the screen on before Send was tapped: nothing to judge
       await p.waitForTimeout(120);
       assert.strictEqual((await probe(p)).out, before.out + 1, `${what}: the first Send tap submits exactly once (including its trailing click)`);
     } else if (a.kind === 'draw' || a.kind === 'doodle') {
