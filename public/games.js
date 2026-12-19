@@ -10,7 +10,7 @@
 
 (function () {
   const { esc, register, scoredList, av, signed } = window.Rumpus;
-  const T = '<span class="timer"></span>';
+  const T = '<span class="timer" data-live></span>';
 
   /** @param {{ round?: number, totalRounds?: number }} g @param {string} [label] */
   const roundTag = (g, label = 'Round') =>
@@ -1261,7 +1261,7 @@
       <span class="lc-tag">${c.hit === 'perfect' ? 'PERFECT' : c.hit === 'good' ? (c.d > 0 ? 'LATE' : c.d < 0 ? 'EARLY' : 'GOOD') : c.hit === 'miss' ? (c.d > 0 ? 'TOO LATE' : 'TOO EARLY') : c.hit === 'extra' ? 'OOPS' : ''}</span></li>`).join('')}</ul>`;
   const lcLead = () => {
     const u = window.Rumpus.sprites && window.Rumpus.sprites.iconUrl('looncall');
-    return u ? `<img class="lc-lead" data-lc-lead src="${u}" alt="the lead loon">` : '';
+    return u ? `<img class="lc-lead" data-lc-lead data-live src="${u}" alt="the lead loon">` : '';
   };
 
   register('looncall', {
@@ -1307,7 +1307,7 @@
       }
       if (s.phase === 'lc-compose' && !you.isCaller) return watchTv(`<p>${esc(g.composer)} is writing a call — get ready to echo it!</p>`);
       const sub = s.phase === 'lc-tune' ? 'Tap along with the clicks' : s.phase === 'lc-compose' ? 'Count-in, then tap your own rhythm for one bar!' : you.isCaller ? 'Your call! Echo it with everyone — you also score for every note they get right 🎤' : 'Listen to the call on the TV, then tap it back';
-      return `<p class="hint">${sub}</p><canvas class="lc-hwy" data-live aria-hidden="true"></canvas><button class="mg-big lc-tap" data-live data-lc-label="" aria-label="Tap on the beat" data-haptic-own>TAP!</button><p class="lc-fb" aria-live="off"></p>`;
+      return `<p class="hint">${sub}</p><canvas class="lc-hwy" data-live aria-hidden="true"></canvas><button class="mg-big lc-tap" data-live data-lc-label="" aria-label="Tap on the beat" data-haptic-own>TAP!</button><p class="lc-fb" data-live aria-live="off"></p>`;
     },
     bind(root, api) {
       const btn = /** @type {HTMLElement | null} */ (root.querySelector('.lc-tap'));
@@ -1710,8 +1710,8 @@
         if (you.played) return waiting('Card played');
         // The same screen for everyone on the crew: showing Sabotage (and Double Trouble) only to raccoons
         // gave them away to anyone glancing at their phone. A cottager's Sabotage plays as Help (server).
-        const fix = '<label class="toggle"><input type="checkbox" id="st-fix"> 🔧 Fix It (Handyman: cancel one sabotage, once per game)</label>';
-        const dbl = '<label class="toggle"><input type="checkbox" id="st-double"> 🦝🦝 Double Trouble (raccoons, once per game: your sabotage counts twice and can\'t be fixed)</label>';
+        const fix = '<label class="toggle"><input type="checkbox" id="st-fix" data-local> 🔧 Fix It (Handyman: cancel one sabotage, once per game)</label>';
+        const dbl = '<label class="toggle"><input type="checkbox" id="st-double" data-local> 🦝🦝 Double Trouble (raccoons, once per game: your sabotage counts twice and can\'t be fixed)</label>';
         return `<h2>You're on the crew</h2>${fix}${dbl}<div class="vote-list storm-yesno">
             <button type="button" class="vote-btn" data-st-card="help">🔨 Help</button>
             <button type="button" class="vote-btn bad" data-st-card="sabotage">🦝 Sabotage</button></div>${card}`;
@@ -1916,7 +1916,7 @@
           <button class="ghost-btn" data-fill="${esc(you.suggestion)}">Use “${esc(you.suggestion)}”</button>`;
       }
       if (g.stepType === 'draw') {
-        return `${roundTag(g, 'Step')}<p class="draw-prompt">Draw: <strong>${esc(g.prev && g.prev.content)}</strong> <span class="timer"></span></p>
+        return `${roundTag(g, 'Step')}<p class="draw-prompt">Draw: <strong>${esc(g.prev && g.prev.content)}</strong> <span class="timer" data-live></span></p>
           <div id="pad" data-live></div><button id="draw-done" class="wide">Done — pass it on</button>`;
       }
       return `${roundTag(g, 'Step')}<h2>What is this?</h2>
