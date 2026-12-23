@@ -1351,7 +1351,7 @@ function layoutStage(force = false) {
   lastFitKey = key;
   // A crowded screen (a results list for 6+ players) gets a smaller headline, so the list keeps its
   // size instead of the whole screen being zoomed down under the 28 px floor.
-  const crowded = phaseView.querySelectorAll('ol.answers li, .bars .bar-row').length >= 6;
+  const crowded = phaseView.querySelectorAll('ol.answers li, .bars .bar-row, .dd-dives li, .tt-wall li').length >= 6;
   /** @type {NodeListOf<HTMLElement>} */ (phaseView.querySelectorAll('h1.prompt, h1:not(.prompt)')).forEach((h, i) => { if (i === 0) h.dataset.fit = crowded ? '0.07,3' : '0.13,4'; });
   /** @type {NodeListOf<HTMLElement>} */ (phaseView.querySelectorAll('.vs-card')).forEach((c) => { c.dataset.fit = '0.07,5'; });
   /** @type {NodeListOf<HTMLElement>} */ (phaseView.querySelectorAll('.big-answer')).forEach((c) => { c.dataset.fit = '0.12,2'; });

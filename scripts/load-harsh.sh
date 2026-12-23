@@ -37,7 +37,7 @@ starved() { # $1 test name, then the server's env
   local name=$1; shift
   local envs=(); for e in "$@"; do envs+=(-e "$e"); done
   local cid
-  cid=$("$CT" run -d --rm --cpus=0.25 --network=host -e PORT="$PORT" -e RUMPUS_DEBUG=1 -e RUMPUS_DATA_DIR=/tmp/d \
+  cid=$("$CT" run -d --rm --cpus=0.25 --network=host -e PORT="$PORT" -e RUMPUS_DEBUG=perf -e RUMPUS_DATA_DIR=/tmp/d \
     -e RUMPUS_CONTENT_DIR=/nonexistent -e RUMPUS_MUSIC_DIR=/nonexistent "${envs[@]}" \
     -v "$ROOT":/app:ro,Z -v cabin-fever-load-nm:/app/node_modules -w /app "$NODE_IMG" node server.js)
   for _ in $(seq 40); do curl -sf "localhost:$PORT/api/info" >/dev/null && break; sleep 0.25; done

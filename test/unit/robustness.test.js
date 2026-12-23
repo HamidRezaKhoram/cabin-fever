@@ -63,6 +63,21 @@ test('Campfire Quips: a side bet must be a real one ("toString" is not a bet)', 
   } finally { await srv.stop(); }
 });
 
+test('RUMPUS_DEBUG=perf: the debug routes without a log line per event (that logging starved the load test)', { timeout: 30000 }, async () => {
+  for (const mode of ['1', 'perf']) {
+    const srv = await startServer({ RUMPUS_DEBUG: mode });
+    try {
+      const h = await makeHost(srv);
+      const ann = await makePlayer(srv, h.code, 'Ann');
+      await new Promise((r) => { ann.sock.emit('player:submit', { payload: { tilt: [0, 0] } }, r); });
+      const perf = JSON.parse((await get(srv.url, '/api/debug/perf')).body);
+      assert.ok(perf.rssMb > 0 && perf.loopP99 >= 0, `${mode}: the perf route answers`);
+      if (mode === '1') await until(() => /◀.*player:submit/.test(srv.log()), 'events logged');
+      else assert.doesNotMatch(srv.log(), /◀/, 'no line per event');
+    } finally { await srv.stop(); }
+  }
+});
+
 test('kicking everyone mid-game ends the game (no game runs on an empty room)', { timeout: 30000 }, async () => {
   const srv = await startServer();
   try {

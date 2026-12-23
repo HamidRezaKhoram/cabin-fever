@@ -54,7 +54,8 @@ divides them (TV "+3 fast" = ×8). Bots never collect stats or achievements.
 
 ## Other helpers
 - `/host?debug=1`, `/play?debug=1` — debug panel (fps, socket, room, verbose event log).
-- `RUMPUS_DEBUG=1` — server logs + `GET /api/debug`.
+- `RUMPUS_DEBUG=1` — server logs + `GET /api/debug`. `RUMPUS_DEBUG=perf` — the debug routes without the log line
+  per socket event (load tests: at 750 tilts a second the logging cost more CPU than the game).
 - `node tools/strict-ratchet.js --explain` — which strict type errors are new since HEAD.
 - `test/unit/load.test.js` — 12 real sockets, fan-out latency and memory budget.
 - Music: `python3 tools/music-manifest.py` after adding tracks (bitrate/loudness checks).

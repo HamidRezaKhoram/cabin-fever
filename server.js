@@ -21,7 +21,9 @@ const library = require('./games/library');
 const stats = require('./games/stats');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
-const DEBUG = process.env.RUMPUS_DEBUG === '1';
+/** '1' = debug routes + a log line per socket event (core/rooms.js); 'perf' = the routes only: 750 tilts a second,
+ * each a synchronous console write, cost the load test more CPU than the game itself (47% of a core against 16%). */
+const DEBUG = process.env.RUMPUS_DEBUG === '1' || process.env.RUMPUS_DEBUG === 'perf';
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const MUSIC_DIR = process.env.RUMPUS_MUSIC_DIR || path.join(__dirname, 'music');
 

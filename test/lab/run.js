@@ -136,14 +136,18 @@ async function views(/** @type {string} */ code) { try { return await (await fet
         if (/** @type {any} */ (window).cfLayoutIdle && !/** @type {any} */ (window).cfLayoutIdle()) return null;
         let min = Infinity, who = '';
         // Mid-animation sizes (a podium rising, a card flipping) aren't what people read: skip them.
-        const moving = document.getAnimations().filter((a) => a.playState === 'running').map((a) => /** @type {any} */ (a.effect).target).filter(Boolean);
+        // (Endless ones stay in: a blinking "2× POINTS" badge is there to be read, and was 17 px unnoticed.)
+        const moving = document.getAnimations().filter((a) => a.playState === 'running' && a.effect && a.effect.getComputedTiming().iterations !== Infinity).map((a) => /** @type {any} */ (a.effect).target).filter(Boolean);
         for (const el of document.querySelectorAll('#phase-view *')) {
           const h = /** @type {HTMLElement} */ (el);
           if (!h.childNodes.length || ![...h.childNodes].some((n) => n.nodeType === 3 && (n.textContent || '').trim())) continue;
           if (moving.some((m) => m.contains(h))) continue;
           const r = h.getBoundingClientRect();
           // What it really is on screen: font size × the stage zoom (host.js shrinkToStage).
-          const px = parseFloat(getComputedStyle(h).fontSize) * (r.height / (h.offsetHeight || r.height));
+          // offsetHeight is a whole number, so the ratio alone is up to 3% off (28 px read as 27): use the
+          // exact zoom unless a transform changes the size as well.
+          const ratio = r.height / (h.offsetHeight || r.height), zoom = /** @type {any} */ (h).currentCSSZoom || ratio;
+          const px = parseFloat(getComputedStyle(h).fontSize) * (Math.abs(ratio / zoom - 1) < 0.05 ? zoom : ratio);
           if (r.width && r.height && px < min) { min = px; who = `${h.tagName.toLowerCase()}.${[...h.classList].join('.')} "${(h.textContent || '').trim().slice(0, 30)}"`; }
         }
         // The stage zoom it was measured at (host.js shrinkToStage): a crowded screen zooms below 1.

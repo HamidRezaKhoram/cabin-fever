@@ -122,7 +122,7 @@ test('a game: depth scores, a shared spot costs a tier, the room judges off-char
   await until(() => ben.state.phase === 'dd-reveal' && ann.state.phase === 'dd-reveal', 'phones on the reveal');
   const annId = ben.state.gameState.result.rows.find((/** @type {any} */ x) => x.nickname === 'Ann').id;
   ben.submit({ wow: annId }); ben.submit({ wow: annId }); cat.submit({ wow: annId }); ann.submit({ wow: annId });
-  await until(() => row(h.state, 'Ann').wows === 2, 'two 🤯 for Ann');
+  await until(() => row(h.state, 'Ann').wows === 2 && (ben.state.you.wowed || []).length, 'two 🤯 for Ann, and Ben\'s phone knows');
   assert.strictEqual(h.state.players.find((/** @type {any} */ p) => p.nickname === 'Ann').score - annBefore, 50);
   assert.deepStrictEqual(ben.state.you.wowed, [annId]);
 
@@ -177,7 +177,7 @@ test('the TV judge: a clear fit counts without a vote, a doubtful one gets a hin
   h.emit('host:judge', { id: ask.id, scores: { [kd]: judgeCore.ACCEPT + 0.02, [ke]: judgeCore.DOUBT - 0.02, nope: 1 } });
   await until(() => (h.state.gameState.judging || []).every((/** @type {any} */ j) => j.robot), 'verdicts on the TV');
   assert.deepStrictEqual(h.state.gameState.judging.map((/** @type {any} */ j) => j.robot).sort(), ['doubt', 'fits']);
-  await until(() => fay.state.you.judge && fay.state.you.judge.length === 1, 'the clear fit left the vote');
+  await until(() => fay.state.you.judge && fay.state.you.judge.length === 1 && eli.state.you.judge && eli.state.you.judge.length === 0, 'the clear fit left the vote');
   assert.strictEqual(fay.state.you.judge[0].text, 'purple phone');
   assert.strictEqual(fay.state.you.judge[0].robot, 'doubt', 'the hint next to the vote');
   assert.strictEqual(eli.state.you.judge.length, 0, "Eli's only vote was the clear fit");

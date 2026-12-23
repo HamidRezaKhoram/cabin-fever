@@ -528,9 +528,9 @@ body.play .vote-btn, body.play .hand-btn { font-size: clamp(20px, 5.6vw, 30px); 
 .fly-field i.fb2 { animation: fly-faint 2s steps(60) infinite; background: #f2ff9e; box-shadow: 0 0 6px #f2ff9e; }
 @keyframes fly-faint { 0%, 100% { opacity: 1; } 55% { opacity: 0.12; } }
 /* Track the Ball / Split the Rope (TV), aim pads (phone). */
-.mg-track { display: block; width: min(100%, 150vh); margin: 1vh auto 0; image-rendering: pixelated; box-shadow: 0 0 0 4px var(--edge); }
+.mg-track { display: block; width: min(100%, 118vh); margin: 1vh auto 0; image-rendering: pixelated; box-shadow: 0 0 0 4px var(--edge); }
 .mg-ends { display: flex; justify-content: space-between; margin: 4px 0 0; font-family: var(--pixel); font-size: 14px; color: var(--dim); }
-body.host .mg-ends.tv { width: min(100%, 150vh); margin: 0.6vh auto 0; font-size: max(28px, 2.6vh); }
+body.host .mg-ends.tv { width: min(100%, 118vh); margin: 0.6vh auto 0; }
 .mg-goal { font-size: max(28px, 14vh); }
 .mg-goal-inline { color: var(--accent2); }
 .mg-canvas.mg-aim-track, .mg-canvas.mg-aim-split { height: 112px; margin: 12px 0 0; }
@@ -978,6 +978,7 @@ body.host .phase-view.in-game { --unzoom: var(--shrink, 1); }
 body.host .round-tag, body.host .cat-banner, body.host .vs-meta, body.host .next-game-btn, body.host .bar-n,
 body.host .doodle-grid figcaption, body.host .byline, body.host .storm-chores li, body.host .storm-card { font-size: calc(max(28px, 2.6vh) / var(--unzoom)); }
 body.host .count, body.host .lc-name { font-size: calc(max(28px, 2.8vh) / var(--unzoom)); }
+body.host .mg-ends.tv { font-size: calc(max(28px, 2.6vh) / var(--unzoom)); }
 body.host .ll-chip { font-size: calc(max(28px, 3vh) / var(--unzoom)); }
 body.host ul.scored-list { font-size: calc(max(28px, 3.2vh) / var(--unzoom)); }
 body.host .cat-banner { padding: 0.8vh 1.4vh; }
@@ -1007,6 +1008,16 @@ body.host .tt-by { font-size: calc(max(28px, 3.4vh) / var(--unzoom75, 1)); }
 body.host .phase-view.in-game .storm-event b, body.host .phase-view.in-game .storm-event span { font-size: calc(max(28px, 2.6vh) / max(var(--shrink, 1), 0.65)); }
 body.host .storm-mark { font-size: calc(max(28px, 3.4vh) / var(--unzoom75, 1)); }
 body.host .phase-view .big-sub, body.host .storm-hidden, body.host .tt-calls, body.host .storm-mark { font-size: calc(max(28px, 3.2vh) / var(--unzoom)); }
+/* Dec 23 nightly: the text that still ignored the zoom. --tv28 is what shows as 28 px at this zoom: max(own
+   size, --tv28) only grows a label that would fall under it, so a roomy screen looks the same as before.
+   Whole per-player rows (--tv28row) stop growing at a 75% zoom, as above, and below 1080p: without those limits
+   the 8-player Deep End reveal and Porch Confessions wall fell to 45% in a small window. */
+body.host .phase-view { --tv28: calc(28px / var(--unzoom)); --tv28row: calc(min(28px, 2.6vh) / var(--unzoom75, 1)); }
+body.host .phase-view .double-badge, body.host .phase-view :is(ol.answers, .big-sub) .votes { font-size: max(2.6vh, var(--tv28)); }
+body.host .phase-view .waiting-on, body.host .phase-view.in-game > p:not([class]) { font-size: max(3.2vh, var(--tv28)); }
+body.host .phase-view .dd-key li { font-size: max(2.8vh, var(--tv28)); }
+body.host .phase-view .dd-dives li { font-size: max(28px, 3.4vh, var(--tv28row)); }
+body.host .phase-view .tt-wall { font-size: max(3vh, var(--tv28row)); }
 body.host .podium .pts { font-size: max(28px, 2.6vh); }
 body.host .phase-view .hint { font-size: max(28px, 2.6vh); }
 .start-spicy { margin-top: 1.4vh; font-size: max(28px, 2.6vh); color: var(--danger); }
@@ -1388,7 +1399,7 @@ body.host .dd-key li { font-size: max(28px, 2.8vh); }
 .dd-card .dd-robot { display: block; font-size: max(28px, 2.8vh); color: var(--dim); }
 body.host .dd-card .dd-robot { font-size: calc(max(28px, 2.8vh) / var(--unzoom75, 1)); }
 .dd-card.dd-fits { box-shadow: 0 0 0 4px #c9f3ff; }
-.dd-dives { list-style: none; padding: 0; margin: 1vh auto; max-width: 160vh; }
+.dd-dives { list-style: none; padding: 0; margin: 1vh auto; max-width: calc(160vh / var(--unzoom, 1)); } /* / zoom: a crowded reveal keeps its width, so rows don't wrap */
 .dd-dives li { display: flex; flex-direction: column; gap: 0.5vh; margin: 1vh 0; padding: 0.8vh 1vw; background: var(--panel); box-shadow: 0 0 0 4px var(--edge); animation: pop-in 0.4s steps(12) both; }
 .dd-dives.dd-many { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2vh 1.6vw; }
 .dd-dives.dd-many li { margin: 0; }
@@ -1412,6 +1423,7 @@ body.host .dd-note { font-size: calc(max(28px, 2.6vh) / var(--unzoom75, 1)); }
 .lc-hwy.tv { width: min(100%, 150vh); height: 13vh; margin: 1.2vh auto; }
 
 /* Track the Ball / Split the Rope results: a smaller picture, the list in two columns under it. */
-.mg-track.mg-small { width: min(100%, 92vh); }
-body.host .mg-ends.tv.mg-small { width: min(100%, 92vh); }
+.mg-track.mg-small { width: min(100%, 72vh); }
+body.host .mg-ends.tv.mg-small { width: min(100%, 72vh); }
+body.host ol.answers.mg-two { max-width: min(100%, 150vh); } /* 60ch is one column's worth: long names wrapped */
 .answers.results.mg-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2vw; }

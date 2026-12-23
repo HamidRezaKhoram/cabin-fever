@@ -62,6 +62,7 @@ test('a full game: tune-up calibrates each phone, echoes score, the trailing pla
     ann.submit({ taps: tune.clicks.map((c) => c + 40) });
     ben.submit({ taps: tune.clicks });
     const song = (await h.phase('lc-song', 5000)).gameState.sched;
+    await until(() => [ann, ben, cat].every((p) => p.state.phase === 'lc-song'), 'every phone is on the song');
     assert.strictEqual(ann.state.you.calib, 40);
     assert.strictEqual(ben.state.you.calib, 0);
     assert.strictEqual(cat.state.you.calib, 0);

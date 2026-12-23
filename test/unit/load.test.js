@@ -38,7 +38,7 @@ const perf = async (srv, reset) => JSON.parse((await get(srv.url, `/api/debug/pe
 const report = (msg) => console.log(`# load: ${msg}`);
 
 test('tap storm: 12 phones mashing — fan-out and tap acks stay fast, updates stay small', { timeout: 90000 }, async () => {
-  const srv = await startServer({ RUMPUS_DEBUG: '1', RUMPUS_TRIVIA_ROUNDS: '8', RUMPUS_TRIVIA_QUESTION_MS: '1500', RUMPUS_TRIVIA_REVEAL_MS: '300' });
+  const srv = await startServer({ RUMPUS_DEBUG: 'perf', RUMPUS_TRIVIA_ROUNDS: '8', RUMPUS_TRIVIA_QUESTION_MS: '1500', RUMPUS_TRIVIA_REVEAL_MS: '300' });
   /** @type {NodeJS.Timeout[]} */
   const timers = [];
   try {
@@ -93,7 +93,7 @@ test('tap storm: 12 phones mashing — fan-out and tap acks stay fast, updates s
 });
 
 test('real-time: Lantern Lake with 12 phones streaming tilt at 60/s — TV frames stay at 30 fps', { timeout: 90000 }, async () => {
-  const srv = await startServer({ RUMPUS_DEBUG: '1', RUMPUS_LL_ORDER: 'tag', RUMPUS_LL_INTRO_MS: '300', RUMPUS_LL_PLAY_MS: '8000' });
+  const srv = await startServer({ RUMPUS_DEBUG: 'perf', RUMPUS_LL_ORDER: 'tag', RUMPUS_LL_INTRO_MS: '300', RUMPUS_LL_PLAY_MS: '8000' });
   /** @type {NodeJS.Timeout[]} */
   const timers = [];
   try {
@@ -121,7 +121,7 @@ test('real-time: Lantern Lake with 12 phones streaming tilt at 60/s — TV frame
     const fps = (win.length - 1) / ((win[win.length - 1] - win[0]) / 1000);
     const gaps = win.slice(1).map((t, i) => t - win[i]);
     const gap99 = pct(gaps, 0.99), ack95 = pct(acks, 0.95);
-    if (process.env.LOAD_REPORT) report(`real-time — TV ${fps.toFixed(1)} fps, frame gap p99 ${gap99} ms (max ${Math.max(...gaps)}), tilt ack p95 ${ack95} ms over ${acks.length} tilts, server loop p99 ${pf.loopP99} ms`);
+    if (process.env.LOAD_REPORT) report(`real-time — TV ${fps.toFixed(1)} fps, frame gap p99 ${gap99} ms (max ${Math.max(...gaps)}), tilt ack p95 ${ack95} ms over ${acks.length} tilts, server loop p99 ${pf.loopP99} ms (max ${pf.loopMax})`);
     assert.ok(fps >= MIN_FPS, `TV got ${fps.toFixed(1)} frames/s`);
     assert.ok(gap99 <= 70 + SLACK, `frame gap p99 ${gap99} ms`);
     assert.ok(ack95 <= 40 + SLACK, `tilt round trip p95 ${ack95} ms`);
@@ -130,7 +130,7 @@ test('real-time: Lantern Lake with 12 phones streaming tilt at 60/s — TV frame
 });
 
 test('reconnect storm: all 12 phones drop at once mid-game and rejoin together', { timeout: 90000 }, async () => {
-  const srv = await startServer({ RUMPUS_DEBUG: '1', RUMPUS_TRIVIA_ROUNDS: '4', RUMPUS_TRIVIA_QUESTION_MS: '2500', RUMPUS_TRIVIA_REVEAL_MS: '300' });
+  const srv = await startServer({ RUMPUS_DEBUG: 'perf', RUMPUS_TRIVIA_ROUNDS: '4', RUMPUS_TRIVIA_QUESTION_MS: '2500', RUMPUS_TRIVIA_REVEAL_MS: '300' });
   try {
     const h = await makeHost(srv);
     const ps = [];

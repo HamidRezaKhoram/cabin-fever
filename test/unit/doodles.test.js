@@ -38,7 +38,8 @@ test('idle doodles: only after passing it on, 3 a step, the picture reaches the 
     assert.ok(!JSON.stringify(Object.values(tvImages)).includes('javascript'), 'junk never reaches the TV');
     // The next step starts with a fresh allowance (and last step's doodles don't replay).
     for (const p of ps.slice(1)) p.submit({ text: `${p.nickname} phrase` });
-    await until(() => ps.every((p) => p.state.phase === 'tel-draw'), 'drawing');
+    // The phones hear about a new step before the TV does: wait for the TV too.
+    await until(() => [h, ...ps].every((c) => c.state.phase === 'tel-draw'), 'drawing');
     assert.deepStrictEqual(h.state.gameState.scribbles || [], [], 'a new step starts with no doodles on screen');
     ann.submit({ image: doodle('X') });
     await until(() => ann.state.you.submitted && ann.state.you.scribblesLeft === 3, 'a fresh 3 doodles for the drawing step');

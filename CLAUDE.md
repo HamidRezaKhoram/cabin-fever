@@ -300,6 +300,7 @@ testing tools: `docs/design/testing-and-bots.md`. The short version:
   every socket event in/out, phase changes and errors. `window.Rumpus.debug.tail()` for tests.
 - Server: `RUMPUS_DEBUG=1` → logs every socket event, phase change and timer; enables
   `GET /api/debug` (full room/game dump, no tokens). The test script runs the server this way.
+  `RUMPUS_DEBUG=perf`: the debug routes without the log line per event (load tests measure the game, not the log).
 - Browser-test failures print each page's debug log, errors and current DOM.
 
 ## Environment quirks

@@ -67,6 +67,7 @@ test('Campfire Quips: authors cannot vote on their own matchup; votes 100 each; 
   const v = await h.phase('voting');
   assert.strictEqual(v.gameState.matchIndex, 0);
   assert.strictEqual(v.gameState.voterCount, 2);
+  await until(() => ps.every((p) => p.state.phase === 'voting'), 'every phone is on the vote');
   const authors = ps.filter((p) => p.state.you.isAuthor);
   const voters = ps.filter((p) => !p.state.you.isAuthor);
   assert.strictEqual(authors.length, 2);
@@ -257,7 +258,8 @@ test('Fish Tales: lies matching the truth are bounced; truth 1000, each fooled 5
   by.Cat.submit({ text: ' truthy ' });
   await until(() => by.Cat.state.you.collidedWithTruth, 'collision flagged');
   by.Ann.submit({ text: 'Lie A' }); by.Ben.submit({ text: 'Lie B' }); by.Cat.submit({ text: 'Lie C' });
-  await by.Ann.phase('fib-choose');
+  // Everyone's screen, not just Ann's: Ben's and Cat's options are read too.
+  await until(() => [h, by.Ann, by.Ben, by.Cat].every((c) => c.state.phase === 'fib-choose'), 'everyone is choosing');
   const opt = (p, t) => p.state.gameState.options.find((o) => o.text === t).index;
   assert.ok(!by.Ann.state.gameState.options.some((o) => o.text === 'Lie A'), 'own lie hidden');
   by.Cat.submit({ like: opt(by.Cat, 'Lie B') }); // must guess before liking
@@ -299,7 +301,7 @@ test('Rainy Day Cards: while the Czar judges, the others pick a room favourite (
   a.submit({ fav: cardOf(c) }); // second vote: ignored
   c.submit({ fav: cardOf(b) });
   b.submit({ fav: cardOf(a) });
-  await until(() => h.state.gameState.favCount === 3, 'three favourites in');
+  await until(() => h.state.gameState.favCount === 3 && a.state.you.fav != null, 'three favourites in');
   assert.strictEqual(a.state.you.fav, cardOf(b));
   // The Czar picks a's card: a gets the win, b gets the room favourite.
   czar.submit({ choice: cardOf(a) });
@@ -408,6 +410,7 @@ test('Campfire Consensus: the players decide which answers count as the same her
   for (const n of ['Ann', 'Ben', 'Cat', 'Dan']) by[n].submit({ bet: 2 });
   const herd = await h.phase('mr-herd');
   assert.deepStrictEqual(herd.gameState.answers, ['cat', 'dog', 'doggo', 'puppy']);
+  await by.Ben.phase('mr-herd');
   assert.strictEqual(by.Ben.state.you.mine, 3, 'phones know which answer is theirs');
   by.Ann.submit({ herd: [1, 2, 3] }); by.Ben.submit({ herd: [1, 2, 3] }); by.Cat.submit({ herd: [1, 2, 3, 99] }); by.Dan.submit({ herd: [0] });
   const rev = await h.phase('mr-reveal');
