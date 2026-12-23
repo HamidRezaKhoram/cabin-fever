@@ -22,7 +22,7 @@ test('notes are private and signed, everyone gets 3, the phone says how many are
   // Ben → Cat secret note; nobody else may see it.
   by.Ben.submit({ to: by.Cat.id, text: 'Secret for Cat only' });
   by.Ann.submit({ to: by.Ann.id, text: 'self note' }); // ignored
-  await until(() => by.Cat.state.you.inbox.length === 1 && by.Ben.state.you.notesLeft === 2, 'Cat got the note, Ben has 2 left');
+  await until(() => by.Cat.state.you.inbox.length === 1 && by.Ben.state.you.notesLeft === 2 && (h.state.gameState.admirers || []).length, 'Cat got the note, Ben has 2 left, the TV counts it');
   for (const p of [by.Ann, by.Dan]) assert.ok(!JSON.stringify(p.state).includes('Secret for Cat only'), `${p.nickname} cannot see it`);
   assert.ok(!JSON.stringify(h.state).includes('Secret for Cat only'), 'the TV only shows counts');
   assert.deepStrictEqual(h.state.gameState.admirers, [{ nickname: 'Cat', count: 1 }]);

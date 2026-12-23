@@ -260,6 +260,7 @@ test('a phone can\'t re-take a second seat with someone else\'s token (it kept i
     const h = await makeHost(srv);
     const ann = await makePlayer(srv, h.code, 'Ann');
     const bob = await makePlayer(srv, h.code, 'Bob');
+    await until(() => h.state.players.length === 2, 'both on the TV');
     const failed = new Promise((r) => ann.sock.once('player:rejoinFailed', () => r(true)));
     ann.sock.emit('player:rejoin', { code: h.code, token: bob.token });
     assert.strictEqual(await failed, true);

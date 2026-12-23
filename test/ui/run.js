@@ -1372,6 +1372,66 @@ const allPages = t.pages;
 
   await require('./answers').answerChecks({ check, browser, watch, BASE });
 
+  // The nightly lab plays 6 short-named robots, so what it measures depends on the draw. These are the screens that
+  // zoom the most, made as crowded as a real room can: 8 players with 16-letter names, a long prompt, the stakes badge.
+  await check('small TV text stays readable on the most crowded screens', async () => {
+    /** @param {string} game @param {(s: any) => boolean} pick */
+    const recorded = (game, pick) => {
+      const s = JSON.parse(require('fs').readFileSync(require('path').join(process.env.SNAP_DIR || require('path').join(__dirname, 'snapshots'), `${game}.json`), 'utf8')).find((/** @type {any} */ x) => x.kind === 'host' && pick(x.state));
+      assert.ok(s, `${game}: a recorded screen to start from`);
+      const long = ['Maximiliana Wren', 'Bartholomew Finn', 'Konstantin Okoro', 'Wilhelmina Moose', 'Christopher Wong', 'Guadalupe Mwangi', 'Montgomery Smith', 'Alessandra Wuxin'];
+      const names = new Map(s.state.players.map((/** @type {any} */ p, /** @type {number} */ i) => [p.nickname, long[i]]));
+      const st = JSON.parse(JSON.stringify(s.state), (_k, v) => (typeof v === 'string' && names.has(v) ? names.get(v) : v));
+      st.gameState.multiplier = 2;
+      return st;
+    };
+    const mini = (/** @type {string} */ phase) => recorded('minigames', (s) => s.phase === phase && s.gameState.mini === 'track' && (phase !== 'mg-play' || s.gameState.sub === 'guess'));
+    const split = (/** @type {string} */ phase) => {
+      const s = mini('mg-result'), g = s.gameState;
+      Object.assign(g, { mini: 'split', miniName: 'Split the Rope', target: 618, flip: false });
+      s.phase = phase;
+      if (phase === 'mg-play') { delete g.result; return s; }
+      Object.assign(g.result, { answer: 618, track: undefined });
+      g.result.guesses.forEach((/** @type {any} */ x, /** @type {number} */ i) => { x.v = 80 + i * 120; });
+      g.result.rows.forEach((/** @type {any} */ x, /** @type {number} */ i) => { x.value = 80 + i * 120; x.unit = ''; });
+      return s;
+    };
+    const dives = recorded('deepend', (s) => s.phase === 'dd-reveal');
+    dives.gameState.prompt = 'Name a famous wizard, witch or magician (any story)';
+    const wall = recorded('twotruths', (s) => s.phase === 'tt-judge');
+    wall.gameState.answers.forEach((/** @type {any} */ a) => { a.text = 'we accidentally adopted a goose and now it answers the door for strangers every weekend'; });
+    const odd = recorded('imposter', (s) => s.phase === 'imp-reveal');
+    odd.gameState.result.guess = 'Strawberries';
+    /** @type {[string, any][]} */
+    const screens = [['Track the Ball', mini('mg-play')], ['Track the Ball result', mini('mg-result')], ['Split the Rope', split('mg-play')], ['Split the Rope result', split('mg-result')],
+      ['The Deep End reveal', dives], ['Porch Confessions wall', wall], ['Odd Duck Out reveal', odd]];
+    const page = await browser.newPage();
+    await watch(page, 'crowded-tv');
+    /** @type {string[]} */ const failures = [];
+    for (const [width, height] of [[1920, 1080], [1400, 850]]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(`${BASE}/host`);
+      for (const [name, st] of screens) {
+        await page.evaluate((s) => { new Function('return socket')().listeners('room:stateUpdate').forEach((/** @type {any} */ fn) => fn(s)); }, st);
+        await page.waitForFunction(() => /** @type {any} */ (window).cfLayoutIdle(), null, { timeout: 10000, polling: 20 });
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
+        const m = await page.evaluate((all) => {
+          const pv = /** @type {HTMLElement} */ (document.getElementById('phase-view'));
+          const zoom = Number(pv.style.getPropertyValue('--shrink') || 1);
+          // 1080p is the TV: every text. The smaller window zooms harder: the labels that must beat the zoom.
+          const els = /** @type {HTMLElement[]} */ ([...pv.querySelectorAll(all ? '*' : '.mg-ends.tv span, .double-badge, ol.answers .votes, .waiting-on, .waiting-on span')])
+            .filter((e) => e.offsetHeight && [...e.childNodes].some((n) => n.nodeType === 3 && (n.textContent || '').trim()));
+          return { zoom, texts: els.map((e) => ({ px: parseFloat(getComputedStyle(e).fontSize) * zoom, what: `${e.className || e.tagName} "${(e.textContent || '').trim().slice(0, 24)}"` })) };
+        }, height === 1080);
+        const small = m.texts.filter((x) => x.px < 27.5).sort((a, b) => a.px - b.px)[0];
+        if (!m.texts.length) failures.push(`${name} at ${height}p: nothing measured`);
+        if (small) failures.push(`${name} at ${height}p: ${small.what} is ${small.px.toFixed(1)}px (zoom ${m.zoom})`);
+        if (m.zoom < 0.6) failures.push(`${name} at ${height}p: zoomed to ${Math.round(m.zoom * 100)}%`);
+      }
+    }
+    assert.deepStrictEqual(failures, []);
+  });
+
   await check('no page errors anywhere', async () => {
     assert.deepStrictEqual(errors, []);
   });

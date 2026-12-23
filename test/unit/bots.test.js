@@ -9,7 +9,11 @@ const { decide } = require('../../games/bot-brain');
 const { QUICK } = require('../helpers');
 let srv;
 test.before(async () => {
-  srv = await startServer({ ...QUICK, ...(process.env.SNAP_DIR ? { RUMPUS_DEBUG: '1' } : {}) });
+  // Recording screens: Track the Ball is always played (the crowded-screens browser test starts from its recorded
+  // screens), and the other events come in a random order as in a real game.
+  const events = ['tug', 'quickdraw', 'fireflies', 'roast', 'skip', 'spot', 'swat', 'balance', 'paddle', 'simon', 'stack', 'angle', 'split']
+    .map((id) => ({ id, at: Math.random() })).sort((x, y) => x.at - y.at).map((x) => x.id);
+  srv = await startServer({ ...QUICK, ...(process.env.SNAP_DIR ? { RUMPUS_DEBUG: '1', RUMPUS_MG_ORDER: ['track', ...events].join(',') } : {}) });
 });
 test.after(() => srv.stop());
 

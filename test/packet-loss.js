@@ -15,7 +15,7 @@ const SLACK = parseInt(process.env.LOAD_SLACK_MS || '0', 10);
 const pct = (xs, q) => { const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(s.length * q))]; };
 
 test('packet loss: every answer and same-id retry is acknowledged, counted once, and finishes', { timeout: 90000 }, async () => {
-  const srv = await startServer({ RUMPUS_DEBUG: '1', RUMPUS_TRIVIA_ROUNDS: String(ROUNDS), RUMPUS_TRIVIA_QUESTION_MS: '1500', RUMPUS_TRIVIA_REVEAL_MS: '300' });
+  const srv = await startServer({ RUMPUS_DEBUG: 'perf', RUMPUS_TRIVIA_ROUNDS: String(ROUNDS), RUMPUS_TRIVIA_QUESTION_MS: '1500', RUMPUS_TRIVIA_REVEAL_MS: '300' });
   /** @type {NodeJS.Timeout[]} */
   const timers = [];
   try {

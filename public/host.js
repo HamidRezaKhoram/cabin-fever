@@ -1363,7 +1363,7 @@ function layoutStage(force = false) {
   lastFitKey = key;
   // A crowded screen (a results list for 6+ players) gets a smaller headline, so the list keeps its
   // size instead of the whole screen being zoomed down under the 28 px floor.
-  const crowded = phaseView.querySelectorAll('ol.answers li, .bars .bar-row').length >= 6;
+  const crowded = phaseView.querySelectorAll('ol.answers li, .bars .bar-row, .dd-dives li, .tt-wall li').length >= 6;
   // Answers to read or pick from: the headline leaves them room, and they grow into what is left.
   const list = /** @type {HTMLElement | null} */ (phaseView.querySelector(ANSWER_LISTS));
   const versus = phaseView.querySelector('.versus');
