@@ -20,7 +20,7 @@ const { suite } = require('../kit/browser');
 const BASE = process.env.BASE_URL || 'http://localhost:18012';
 const SHOTS = process.env.SHOTS || null;
 const GAME_MS = Number(process.env.TOUCH_GAME_MS || 6 * 60 * 1000);
-const LINES = ['a moose in a bathrobe', 'grandma\'s secret canoe', 'the loudest loon alive', 'wet socks forever', 'a raccoon with a plan',
+const LINES = ['a moose in a bathrobe', 'grandmas secret canoe', 'the loudest loon alive', 'wet socks forever', 'a raccoon with a plan',
   'too many marshmallows', 'the dock at 3 am', 'a haunted outhouse', 'my cousin\'s karaoke', 'a very confident goose'];
 
 const t = suite({

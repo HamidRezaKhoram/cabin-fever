@@ -10,7 +10,7 @@
 const stats = require('./stats');
 
 const library = require('./library');
-const { BaseGame, cleanText } = require('./base');
+const { BaseGame, answerText } = require('./base');
 
 const PROMPTS = [
   'The worst thing to say on a first date', 'The real reason the dinosaurs went extinct',
@@ -115,7 +115,7 @@ class QuiplashGame extends BaseGame {
   /** @param {string} id @param {Record<string, any>} payload */
   handleSubmit(id, payload) {
     if (this.phase === 'answering') {
-      const text = cleanText(payload.text, 100);
+      const text = answerText(payload.text, 100);
       const left = this.remaining(id);
       // The phone says which prompt it answers (`slot`, the matchup it was shown): a double tap or a
       // late resend of prompt 1 must not fill prompt 2 with the same text.

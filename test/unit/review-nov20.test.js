@@ -34,7 +34,7 @@ test('Fish Tales: the real answer in disguise ("Mexico,", double spaces, zero-wi
     assert.strictEqual(game.bluffs.has('p0'), false);
   }
   game.handleSubmit('p0', { text: 'Newark' });
-  assert.strictEqual(game.bluffs.get('p0'), 'Newark', 'a real lie still counts');
+  assert.strictEqual(game.bluffs.get('p0'), 'newark', 'a real lie still counts');
 }));
 
 test('Fish Tales: hitting the truth twice is refused both times, so the phone gets its form back', () => withGame('fibbage', 3, {}, ({ game }) => {
@@ -45,7 +45,7 @@ test('Fish Tales: hitting the truth twice is refused both times, so the phone ge
   assert.strictEqual(game.handleSubmit('p1', { text: 'Mexico' }), false);
   assert.strictEqual(game.handleSubmit('p1', { text: 'MEXICO!' }), false);
   game.handleSubmit('p1', { text: 'Peru' });
-  assert.strictEqual(game.bluffs.get('p1'), 'Peru');
+  assert.strictEqual(game.bluffs.get('p1'), 'peru');
 }));
 
 test('Fish Tales: two lies that only differ in punctuation or spacing are one lie with two authors', () => withGame('fibbage', 3, {}, ({ game }) => {

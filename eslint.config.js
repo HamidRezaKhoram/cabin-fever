@@ -32,7 +32,7 @@ module.exports = [
   // Type-aware: server + games (+ the bot CLI) through tsconfig.json.
   {
     // (public/judge-core.js: The Deep End's judge maths, shared by the server's tools and the TV.)
-    files: ['server.js', 'core/**/*.js', 'games/**/*.js', 'tools/**/*.js', 'public/judge-core.js'],
+    files: ['server.js', 'core/**/*.js', 'games/**/*.js', 'tools/**/*.js', 'public/judge-core.js', 'public/answer-text.js'],
     ignores: ['tools/build-pages.js'],
     languageOptions: {
       sourceType: 'commonjs', globals: globals.node,

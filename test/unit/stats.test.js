@@ -22,12 +22,12 @@ test('a finished Fish Tales round records the best lie, people fooled and the ga
     ps[0].submit({ text: 'Moose Town' }); ps[1].submit({ text: 'Lie B' }); ps[2].submit({ text: 'Lie C' });
     await until(() => ps.every((p) => p.state.phase === 'fib-choose'), 'choose');
     const opt = (p, t) => p.state.gameState.options.find((o) => o.text === t).index;
-    ps[1].submit({ choice: opt(ps[1], 'Moose Town') }); ps[2].submit({ choice: opt(ps[2], 'Moose Town') });
-    ps[0].submit({ choice: opt(ps[0], 'Truthy') });
+    ps[1].submit({ choice: opt(ps[1], 'moose town') }); ps[2].submit({ choice: opt(ps[2], 'moose town') });
+    ps[0].submit({ choice: opt(ps[0], 'truthy') });
     await until(() => h.state.phase === 'gameover', 'game over', 15000);
     const d = JSON.parse((await get(srv.url, '/api/highlights?room=' + h.code)).body);
     const hl = d.tonight.find((x) => x.game === 'Fish Tales');
-    assert.ok(hl && hl.text === 'Moose Town' && hl.by === 'Ann' && /fooled 2/.test(hl.note), JSON.stringify(d.tonight));
+    assert.ok(hl && hl.text === 'moose town' && hl.by === 'Ann' && /fooled 2/.test(hl.note), JSON.stringify(d.tonight));
     const ann = d.players.find((p) => p.name === 'Ann');
     assert.strictEqual(ann.games, 1);
     assert.strictEqual(ann.fooled, 2);

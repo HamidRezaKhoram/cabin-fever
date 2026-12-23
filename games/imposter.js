@@ -6,8 +6,9 @@
  */
 'use strict';
 
-const { BaseGame, cleanText } = require('./base');
+const { BaseGame, answerText } = require('./base');
 const library = require('./library');
+const { normalize: tidy } = require('../public/answer-text.js');
 
 // { category, words: [8+] }
 const BUILTIN = [
@@ -79,9 +80,10 @@ class ImposterGame extends BaseGame {
     const ids = this.playerIds();
     this.imposter = ids[this.rng.int(0, ids.length - 1)] || '';
     // A built-in card has no set word: any of its words can be the secret (it was always the first).
-    this.word = item ? item.word : this.rng.pick(fallback.words);
+    // (Written like the clues beside it: lower case, no punctuation.)
+    this.word = tidy(item ? item.word : this.rng.pick(fallback.words));
     this.order = this.rng.shuffleIn(ids.slice());
-    const decoys = this.rng.shuffleIn(/** @type {string[]} */ (item ? item.words : fallback.words).filter((w) => w !== this.word)).slice(0, 7);
+    const decoys = this.rng.shuffleIn(/** @type {string[]} */ ([...new Set((item ? item.words : fallback.words).map((/** @type {string} */ w) => tidy(w)))]).filter((w) => w && w !== this.word)).slice(0, 7);
     this.options = this.rng.shuffleIn([this.word, ...decoys]);
     this.clues = new Map();
     this.votes = new Map();
@@ -96,7 +98,7 @@ class ImposterGame extends BaseGame {
   handleSubmit(id, payload) {
     if (this.phase === 'imp-clue') {
       if (this.clues.has(id)) return;
-      const clue = cleanText(payload.text, 30);
+      const clue = answerText(payload.text, 30);
       if (!clue) return false; // (refused: the phone gets its form back, not a "✓ Sent")
       this.clues.set(id, clue);
       if (this.allIn(this.clues)) this.beginVote();

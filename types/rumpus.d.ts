@@ -167,11 +167,21 @@ interface RumpusNS {
   store(key: string, val?: any): any;
   morph(target: Element, html: string | Node): void;
   fit(el: HTMLElement, opts?: { max?: number; min?: number; maxLines?: number }): void;
+  /** The font size (px) that fills an element's box, without touching it. */
+  fitSize(el: HTMLElement, opts?: { max?: number; min?: number; maxLines?: number; maxPx?: number; minPx?: number; maxHeight?: number }): number;
+  /** The font size (px) at which a whole list fills `maxHeight` (0: it has no room to grow). */
+  fillSize(el: HTMLElement, opts: { maxHeight: number; maxPx: number; cls?: string }): number;
   fitAll(root: Element): void;
   register(id: string, impl: { host(s: any): string; player(s: any): string; bind?(root: HTMLElement, api: any): void; narrate?(s: any): string | null; moment?(s: any): { shakeAt?: number, confettiAt?: number } | null }): void;
   games: Record<string, any>;
   /** The Deep End's answer judge on the TV (public/judge.js; absent on phones). */
   judge?: { warm(): void; ask(q: string, texts: string[]): Promise<(number | null)[] | null>; info: { state: string; ms: number; error: string } };
+  /** One look for every written answer (public/answer-text.js; phone page only). */
+  answerText: {
+    normalize(s: unknown, max?: number): string;
+    typing(value: string, caret: number, max?: number): { value: string; caret: number };
+    keepsMeaning(s: unknown): boolean;
+  };
   /** The remaining modules (sprites, music, fx, debug, …) are attached at runtime. */
   [module: string]: any;
 }

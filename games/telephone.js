@@ -7,8 +7,9 @@
 
 const stats = require('./stats');
 
-const { BaseGame, cleanText } = require('./base');
+const { BaseGame, answerText } = require('./base');
 const library = require('./library');
+const { normalize: tidy } = require('../public/answer-text.js');
 
 const FALLBACK = ([
   'A moose doing yoga', 'Grandma on a skateboard', 'A haunted canoe', 'Pizza delivery in space',
@@ -63,8 +64,9 @@ class TelephoneGame extends BaseGame {
     this.scribbled = new Map();
     this.scribbleSeq = 0;
     const ideas = library.draw('telephone', this.order.length, { spicy: this.spicy(), lang: this.room.settings.lang });
+    // In the same style as what people write: a chain nobody started begins with its idea.
     /** @type {Map<string, string>} */
-    this.suggestions = new Map(this.order.map((id, i) => [id, (ideas[i] && ideas[i].text) || FALLBACK[i % FALLBACK.length]]));
+    this.suggestions = new Map(this.order.map((id, i) => [id, tidy((ideas[i] && ideas[i].text) || FALLBACK[i % FALLBACK.length], 80)]));
     this.step = -1;
     /** @type {Map<string, boolean>} */
     this.done = new Map();
@@ -146,7 +148,7 @@ class TelephoneGame extends BaseGame {
       if (!validImage(payload.image)) return false;
       entry = { type: 'drawing', by: id, content: payload.image };
     } else {
-      const text = cleanText(payload.text, 80);
+      const text = answerText(payload.text, 80);
       if (!text) return false;
       entry = { type: 'text', by: id, content: text };
     }

@@ -20,10 +20,10 @@
   /** A button that sends `payload` when tapped (wired by play.js). @param {Record<string, unknown>} payload @param {string} label @param {string} [cls] */
   const sendBtn = (payload, label, cls = 'vote-btn') =>
     `<button class="${cls}" data-send="${esc(JSON.stringify(payload))}">${label}</button>`;
-  /** @param {string} placeholder @param {number} [max] @param {string} [button] */
+  /** A written answer (`data-answer`: play.js keeps it to letters, numbers and spaces). @param {string} placeholder @param {number} [max] @param {string} [button] */
   const textForm = (placeholder, max = 60, button = 'Send it') => `
     <form class="text-form">
-      <input name="text" maxlength="${max}" autocomplete="off" placeholder="${esc(placeholder)}" required>
+      <input name="text" data-answer maxlength="${max}" autocomplete="off" autocapitalize="none" placeholder="${esc(placeholder)}" required>
       <button type="submit">${button}</button>
     </form>`;
   /** @param {number} a @param {number} b @param {string} what */
@@ -46,18 +46,18 @@
       if (s.phase === 'voting') {
         return `${tag}<h1 class="prompt">${esc(g.prompt)}</h1>
           <div class="versus">
-            <div class="vs-card a">${esc(g.answers[0].text)}</div>
+            <div class="vs-card a"><div class="vs-text">${esc(g.answers[0].text)}</div></div>
             <div class="vs-badge">VS</div>
-            <div class="vs-card b">${esc(g.answers[1].text)}</div>
+            <div class="vs-card b"><div class="vs-text">${esc(g.answers[1].text)}</div></div>
           </div>
           <p class="big-sub">Vote on your phones! ${T}</p>${count(g.votedCount, g.voterCount, 'votes in')}`;
       }
       const r = g.result;
       return `${tag}<h1 class="prompt">${esc(r.prompt)}</h1>
-        <div class="versus">${r.sides.map((/** @type {any} */ sd, /** @type {any} */ i) => `
+        <div class="versus voted">${r.sides.map((/** @type {any} */ sd, /** @type {any} */ i) => `
           ${i === 1 ? '<div class="vs-badge">VS</div>' : ''}
           <div class="vs-card ${i ? 'b' : 'a'} ${r.winner === i ? 'won' : r.winner === -1 ? '' : 'lost'}">
-            ${esc(sd.text)}
+            <div class="vs-text">${esc(sd.text)}</div>
             <div class="vs-meta">${av(sd.nickname, 'avatar')} ${esc(sd.nickname)}</div>
             <div class="vs-bar"><i style="width:${sd.pct}%"></i></div>
             <div class="vs-meta"><b>${sd.pct}%</b> · ${sd.votes} vote${sd.votes === 1 ? '' : 's'} · ${signed(sd.gained)}
@@ -84,7 +84,7 @@
             ${can.win ? sendBtn({ bet: 'win' }, `🤞 I'll win · +${100 * x} / −${100 * x}`) : ''}${can.landslide ? sendBtn({ bet: 'landslide' }, `🔥 Landslide (75%+) · +${250 * x} / −${150 * x}`) : ''}</div>`;
         }
         if (you.voted) return waiting('Vote cast');
-        return `<h2 class="prompt">${esc(g.prompt)}</h2><p>Which is funnier?</p><div class="vote-list">` +
+        return `<h2 class="prompt">${esc(g.prompt)}</h2><p>Which is funnier?</p><div class="vote-list fill">` +
           g.answers.map((/** @type {any} */ a, /** @type {any} */ i) => sendBtn({ choice: i }, esc(a.text))).join('') + '</div>';
       }
       const r = g.result;
@@ -620,7 +620,7 @@
       }
       if (s.phase === 'dd-judge') {
         if (!(you.judge || []).length) return waiting('Nothing for you to judge', 'The room is deciding what counts…');
-        return `<h2>Does it count for “${esc(g.prompt)}”?</h2><div class="dd-votes">${you.judge.map((/** @type {any} */ j) => `<div class="dd-vote"><p class="prompt">“${esc(j.text)}”</p>${j.robot ? `<p class="hint">${ddRobot(j.robot)}</p>` : ''}
+        return `<h2>Does it count for “${esc(g.prompt)}”?</h2><div class="dd-votes">${you.judge.map((/** @type {any} */ j) => `<div class="dd-vote"><p class="prompt said">${esc(j.text)}</p>${j.robot ? `<p class="hint">${ddRobot(j.robot)}</p>` : ''}
           <div class="crush-pair"><button class="vote-btn" data-send="${esc(JSON.stringify({ judge: j.key, ok: true }))}" aria-pressed="${j.vote === true}">👍 Counts</button>
           <button class="vote-btn bad" data-send="${esc(JSON.stringify({ judge: j.key, ok: false }))}" aria-pressed="${j.vote === false}">👎 Nope</button></div></div>`).join('')}</div>`;
       }
@@ -630,7 +630,7 @@
       // 🤯 on the others' answers while the dives play (+25 each to them).
       const others = ((g.result || {}).rows || []).filter((/** @type {any} */ r) => r.text && r.id !== you.playerId);
       const wowed = new Set(you.wowed || []);
-      return head + (others.length ? `<p class="hint">Never heard of it? 🤯 gives them +25</p><div class="vote-list dd-wows">${others.map((/** @type {any} */ r) =>
+      return head + (others.length ? `<p class="hint">Never heard of it? 🤯 gives them +25</p><div class="vote-list fill dd-wows">${others.map((/** @type {any} */ r) =>
         `<button class="vote-btn" data-send="${esc(JSON.stringify({ wow: r.id }))}" aria-pressed="${wowed.has(r.id)}" ${wowed.has(r.id) ? 'disabled' : ''}>🤯 “${esc(r.text)}”</button>`).join('')}</div>` : '');
     },
   });
@@ -659,7 +659,7 @@
       const g = s.gameState, you = s.you;
       if (s.phase === 'ml-vote') {
         if (you.voted) return waiting('Vote cast');
-        return `${roundTag(g)}<h2 class="prompt">${esc(g.prompt)}</h2><div class="vote-list">` +
+        return `${roundTag(g)}<h2 class="prompt">${esc(g.prompt)}</h2><div class="vote-list fill">` +
           g.targets.map((/** @type {any} */ t) => sendBtn({ target: t.id }, av(t.nickname) + ' ' + esc(t.nickname) + (t.id === you.playerId ? ' (you)' : ''))).join('') +
           '</div>';
       }
@@ -724,7 +724,7 @@
         const answers = /** @type {string[]} */ (g.answers || []);
         return `<h2 class="prompt">${esc(g.prompt)}</h2>
           <p>🐑 Which answers are <b>the herd</b>? Tap every one that means the same thing as the winning answer (a majority decides).</p>
-          <div class="vote-list herd-pick">${answers.map((a, i) => `<button type="button" class="vote-btn herd-opt" data-herd="${i}" aria-pressed="false">${esc(a)}${i === you.mine ? ' <small>(yours)</small>' : ''}</button>`).join('')}</div>
+          <div class="vote-list fill herd-pick">${answers.map((a, i) => `<button type="button" class="vote-btn herd-opt" data-herd="${i}" aria-pressed="false">${esc(a)}${i === you.mine ? ' <small>(yours)</small>' : ''}</button>`).join('')}</div>
           <button class="wide herd-lock" data-send='{"herd":[]}' disabled>Lock in my herd call</button>`;
       }
       return `<h1>${you.matched ? `Matched ${you.matched} other${you.matched === 1 ? '' : 's'}!` : 'All alone ✗'}</h1>
@@ -790,7 +790,7 @@
           ${count(g.submittedCount, g.totalPlayers, 'confessions in')}${waitingRow(g.waitingOn, 'writing')}`;
       }
       if (s.phase === 'tt-judge') {
-        return `${head}<ul class="tt-wall">${g.answers.map((/** @type {{ nickname: string, text: string }} */ x) => `<li>${av(x.nickname, 'avatar')} <b>${esc(x.nickname)}</b> ${esc(x.text)}</li>`).join('')}</ul>
+        return `${head}<ul class="tt-wall">${g.answers.map((/** @type {{ nickname: string, text: string }} */ x) => `<li>${av(x.nickname, 'avatar')} <b>${esc(x.nickname)}</b><span class="tt-said">${esc(x.text)}</span></li>`).join('')}</ul>
           <p class="big-sub">Real or made up? Call each one on your phone ${T}</p>${count(g.judgedCount, g.totalPlayers, 'calls in')}${waitingRow(g.waitingOn, 'deciding')}`;
       }
       const c = g.current;
@@ -825,7 +825,7 @@
         const list = /** @type {{ id: string, nickname: string, text: string }[]} */ (g.answers || []);
         return `<h2>Real or made up?</h2><p class="hint">+100 for every right call</p><ul class="tt-judge">${list.map((a) => {
           const v = ttCalls.get(a.id);
-          return `<li><p>${av(a.nickname, 'avatar')} <b>${esc(a.nickname)}</b>: ${esc(a.text)}</p>
+          return `<li><p>${av(a.nickname, 'avatar')} <b>${esc(a.nickname)}</b></p><p class="said">${esc(a.text)}</p>
             <div class="tt-pick"><button type="button" class="vote-btn ${v === true ? 'on' : ''}" data-tt="${esc(a.id)}" data-v="1">✅ Real</button>
             <button type="button" class="vote-btn bad ${v === false ? 'on' : ''}" data-tt="${esc(a.id)}" data-v="0">🤥 Made up</button></div></li>`;
         }).join('')}</ul><button class="wide" data-tt-lock ${ttCalls.size ? '' : 'disabled'}>Lock in ${ttCalls.size}/${list.length}</button>`;
@@ -895,12 +895,12 @@
       }
       if (s.phase === 'imp-vote') {
         if (you.voted) return role + waiting('Vote cast');
-        return `${role}<h2>Who's the imposter?</h2><div class="vote-list">` +
-          g.clues.map((/** @type {any} */ c) => sendBtn({ target: c.id }, `${esc(c.nickname)} <span class="byline">“${esc(c.clue)}”</span>`)).join('') + '</div>';
+        return `${role}<h2>Who's the imposter?</h2><div class="vote-list fill">` +
+          g.clues.map((/** @type {any} */ c) => sendBtn({ target: c.id }, `<small class="clue-by">${esc(c.nickname)}</small> ${esc(c.clue)}`)).join('') + '</div>';
       }
       if (s.phase === 'imp-guess') {
         if (!you.isImposter) return role + `<h1>${esc(g.imposter)} is guessing…</h1>`;
-        return `${role}<h2>You were caught! Guess the word to steal points:</h2><div class="vote-list">` +
+        return `${role}<h2>You were caught! Guess the word to steal points:</h2><div class="vote-list fill">` +
           g.options.map((/** @type {any} */ o, /** @type {any} */ i) => sendBtn({ choice: i }, esc(o))).join('') + '</div>';
       }
       return `<h1>${outcomeText(g.result)}</h1><p class="prompt">Word: ${esc(g.result.word)}</p>`;
@@ -1970,12 +1970,14 @@
       } else {
         const input = /** @type {HTMLInputElement | null} */ (root.querySelector('.text-form input'));
         const form = input && input.form;
-        if (form) form.addEventListener('submit', () => { if (input.value.trim()) telSent = { step: g0.step, text: input.value.trim() }; });
+        const written = () => (input ? window.Rumpus.answerText.normalize(input.value) : '');
+        if (form) form.addEventListener('submit', () => { if (written()) telSent = { step: g0.step, text: written() }; });
         if (input) auto = () => {
-          if (submitted || sending || !input.value.trim()) return;
-          telSent = { step: g0.step, text: input.value.trim() };
+          const text = written();
+          if (submitted || sending || !text) return;
+          telSent = { step: g0.step, text };
           sending = true;
-          api.send({ text: input.value }, sendDone);
+          api.send({ text }, sendDone);
         };
       }
       // Time's up: send whatever they have so it isn't lost. Checked against the latest clock (a

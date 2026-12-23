@@ -89,6 +89,7 @@ applySize();
   sizeIx = (sizeIx + 1) % SIZES.length;
   store('rumpus.textSize', SIZES[sizeIx]);
   applySize();
+  fillAnswers();
 });
 // Colour-blind friendly palette (Okabe–Ito), remembered on this phone.
 const cbBtn = /** @type {HTMLElement} */ (document.getElementById('cb-btn'));
@@ -295,6 +296,23 @@ const formSent = (f) => {
   if (btn && /** @type {HTMLElement} */ (btn).dataset) { btn.classList.add('sent'); /** @type {HTMLElement} */ (btn).dataset.label = btn.textContent || ''; btn.textContent = '✓ Sent'; }
   window.Rumpus.haptic(12);
 };
+// ---- Written answers: the box takes letters, numbers and spaces only, in lower case (public/answer-text.js;
+// the TV applies the same rules again). A keyboard that is composing a word (Android, accents, Chinese…) is
+// left alone until the word is done: rewriting the value under it doubles letters. Sending tidies it anyway.
+let composing = false;
+/** Tidy the answer box, keeping the caret where the player is typing. @param {EventTarget | null} el */
+function tidyAnswer(el) {
+  if (!(el instanceof HTMLInputElement) || !el.matches('[data-answer]')) return;
+  const at = el.selectionStart == null ? el.value.length : el.selectionStart;
+  const t = window.Rumpus.answerText.typing(el.value, at, el.maxLength > 0 ? el.maxLength : undefined);
+  if (t.value === el.value) return;
+  el.value = t.value;
+  el.setSelectionRange(t.caret, t.caret);
+}
+gameView.addEventListener('compositionstart', () => { composing = true; });
+gameView.addEventListener('compositionend', (e) => { composing = false; tidyAnswer(e.target); });
+gameView.addEventListener('focusout', (e) => { composing = false; tidyAnswer(e.target); });
+gameView.addEventListener('input', (e) => { if (!composing && !(/** @type {InputEvent} */ (e).isComposing)) tidyAnswer(e.target); });
 gameView.addEventListener('submit', (e) => {
   const f = /** @type {HTMLFormElement} */ (e.target);
   const input = /** @type {HTMLInputElement | null} */ (f.querySelector('input'));
@@ -303,10 +321,10 @@ gameView.addEventListener('submit', (e) => {
   if (f.querySelector('button.sent')) { e.preventDefault(); return; }
   if (f.matches('form.text-form')) {
     e.preventDefault();
-    const v = input.value;
+    const v = 'answer' in (input.dataset || {}) ? window.Rumpus.answerText.normalize(input.value) : input.value;
     // Which prompt this answers (Campfire Quips asks two in a row): the TV never files it under the next one.
     const g = (state && state.gameState) || {};
-    if (v.trim()) { formSent(f); send(Number.isInteger(g.slot) ? { text: v, slot: g.slot } : { text: v }); } else nope(f);
+    if (v.trim()) { if (!composing) input.value = v; formSent(f); send(Number.isInteger(g.slot) ? { text: v, slot: g.slot } : { text: v }); } else nope(f);
   } else if (f.matches('form.number-form')) {
     e.preventDefault();
     // Sent as typed: the TV reads it in the room's language ("42,195" is 42.195 in French) and
@@ -649,13 +667,13 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
   switch (phase) {
     case 'trivia-category':
       if (!you.isChooser) return `<h1>Category round!</h1><p>${esc(g.chooser)} is picking the next category… 🤔</p>`;
-      return `<h1>You're in last place 😅</h1><p>So YOU pick the next category:</p><div class="vote-list">` +
+      return `<h1>You're in last place 😅</h1><p>So YOU pick the next category:</p><div class="vote-list fill">` +
         g.categoryOptions.map((/** @type {any} */ c, /** @type {any} */ i) => `<button class="vote-btn" data-send='{"choice":${i}}'>${esc(c)}</button>`).join('') + '</div>';
     case 'trivia-question':
       if (you.answered) return waiting('Locked in');
       return `<p class="round-tag">Round ${g.round} of ${g.totalRounds}</p><h2 class="prompt">${esc(g.question)}</h2>
         ${you.canDouble ? `<button type="button" class="ghost-btn dd-toggle" data-dd aria-pressed="false">🎲 Double Down? ×2 if right · −${you.doubleRisk || 300} if wrong (once per game)</button>` : ''}
-        <div class="vote-list">` +
+        <div class="vote-list fill">` +
         g.choices.map((/** @type {any} */ c, /** @type {any} */ i) => `<button class="vote-btn" data-send='{"choice":${i}}'>${esc(c)}</button>`).join('') + '</div>';
     case 'trivia-reveal':
       return `<h1>${you.wasCorrect ? 'Nice! ✓' : you.answered ? 'Nope ✗' : 'No answer ⏱'}</h1><p class="prompt">${esc(g.choices[g.correct])}</p>${you.streak > 1 ? `<p class="streak">🔥 ${you.streak} in a row!</p>` : ''}`;
@@ -663,22 +681,22 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
       if (you.isCzar) {
         if (!you.nextOptions) return `<h1>You're the Card Czar</h1><p class="prompt">${esc(g.blackCard)}</p><p>Sit tight — everyone else is picking a card.</p>`;
         if (you.nextPick != null) return `<h1>You're the Card Czar</h1><p class="prompt">${esc(g.blackCard)}</p><p>Next round's prompt is locked in ✓ — now wait for the cards.</p>`;
-        return `<h1>You're the Card Czar</h1><p>While everyone plays a card, choose <strong>next round's</strong> prompt:</p><div class="vote-list">` +
+        return `<h1>You're the Card Czar</h1><p>While everyone plays a card, choose <strong>next round's</strong> prompt:</p><div class="vote-list fill">` +
           you.nextOptions.map((/** @type {any} */ t, /** @type {any} */ i) => `<button class="vote-btn" data-send='{"nextBlack":${i}}'>${esc(t)}</button>`).join('') + '</div>';
       }
       if (you.submitted) return waiting('Card played');
-      return `<p class="round-tag">Card Czar: ${esc(g.czarNickname)}</p><h2 class="prompt">${esc(g.blackCard)}</h2><p>Pick a card:</p><div class="vote-list">` +
+      return `<p class="round-tag">Card Czar: ${esc(g.czarNickname)}</p><h2 class="prompt">${esc(g.blackCard)}</h2><p>Pick a card:</p><div class="vote-list fill">` +
         (you.hand || []).map((/** @type {any} */ text, /** @type {any} */ i) => `<button class="hand-btn" data-send='{"cardIndex":${i}}'>${esc(text)}</button>`).join('') + '</div>';
     case 'cah-czar':
       if (!you.isCzar) {
         // While the Czar judges: tap the room favourite (+bonus to its author; not your own card).
         if (you.fav != null) return `<h1>Favourite locked in ❤</h1><p>${esc(g.czarNickname)} is judging…</p>`;
-        return `<h2 class="prompt">${esc(g.blackCard)}</h2><p>${esc(g.czarNickname)} is judging…</p><p>Tap your favourite: its author gets bonus points.</p><div class="vote-list">` +
+        return `<h2 class="prompt">${esc(g.blackCard)}</h2><p>${esc(g.czarNickname)} is judging…</p><p>Tap your favourite: its author gets bonus points.</p><div class="vote-list fill">` +
           g.submissions.map((/** @type {any} */ s) => (s.mine
             ? `<button class="vote-btn" disabled>${esc(s.text)}</button>`
             : `<button class="vote-btn" data-send='{"fav":${s.index}}'>❤ ${esc(s.text)}</button>`)).join('') + '</div>';
       }
-      return `<h2 class="prompt">${esc(g.blackCard)}</h2><p>Pick the winner:</p><div class="vote-list">` +
+      return `<h2 class="prompt">${esc(g.blackCard)}</h2><p>Pick the winner:</p><div class="vote-list fill">` +
         g.submissions.map((/** @type {any} */ s) => `<button class="vote-btn" data-send='{"choice":${s.index}}'>${esc(s.text)}</button>`).join('') + '</div>';
     case 'cah-reveal':
       return `<h1>Round winner</h1><p class="prompt">"${esc(g.winner.text)}" — ${esc(g.winner.nickname)}</p>` +
@@ -689,17 +707,17 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
         ? '<p class="error">That\'s the real answer! Write a convincing fake instead. (Finding it in the vote won\'t score this round.)</p>' : '';
       return `<p class="round-tag">Round ${g.round} of ${g.totalRounds}</p><h2 class="prompt">${esc(g.prompt)}</h2>
         <p>Make up a fake answer to fool everyone:</p>${oops}
-        <form class="text-form" data-key="fib-bluff-form"><input name="text" maxlength="120" autocomplete="off" placeholder="Your convincing lie…" required>
+        <form class="text-form" data-key="fib-bluff-form"><input name="text" data-answer maxlength="120" autocomplete="off" autocapitalize="none" placeholder="Your convincing lie…" required>
         <button type="submit">Send it</button></form>`;
     }
     case 'fib-choose':
       if (you.picked) {
-        return `<h1>Guess locked in ✓</h1><p>While you wait: 👍 the answers that made you laugh (+50 each to whoever wrote them, if it's a lie).</p><div class="vote-list">` +
+        return `<h1>Guess locked in ✓</h1><p>While you wait: 👍 the answers that made you laugh (+50 each to whoever wrote them, if it's a lie).</p><div class="vote-list fill">` +
           g.options.map((/** @type {any} */ o) => ((you.liked || []).includes(o.index)
             ? `<button class="vote-btn like-btn on" disabled>👍 ${esc(o.text)}</button>`
             : `<button class="vote-btn like-btn" data-send='{"like":${o.index}}'>${esc(o.text)}</button>`)).join('') + '</div>';
       }
-      return `<h2 class="prompt">${esc(g.prompt)}</h2><p>Which one is the truth?</p><div class="vote-list">` +
+      return `<h2 class="prompt">${esc(g.prompt)}</h2><p>Which one is the truth?</p><div class="vote-list fill">` +
         g.options.map((/** @type {any} */ o) => `<button class="vote-btn" data-send='{"choice":${o.index}}'>${esc(o.text)}</button>`).join('') + '</div>';
     case 'fib-reveal':
       return `<h1>${you.foundTruth ? 'You found it! ✓' : 'Fooled ✗'}</h1><p class="prompt">The truth: ${esc(g.answer)}</p>`;
@@ -935,7 +953,54 @@ function render() {
   if (state.phase !== 'lobby') lobbyMaker.hidden = true;
   renderPace();
   renderStatus();
+  fillAnswers();
 }
+
+/** What the last fill was for: the same screen in the same space isn't measured again. */
+let lastFillKey = '';
+/** Answers fill the phone: the buttons of a `.vote-list.fill` share the height that is left on the screen,
+ * and each answer's text grows to fill its button (`.said`: a line someone wrote, its own box). Sizes are
+ * searched off-screen (Rumpus.fitSize) and set before the browser paints; `data-fit` makes morph keep them.
+ * @param {boolean} [force] */
+function fillAnswers(force = false) {
+  if (gameView.hidden || document.body.classList.contains('typing')) return; // (the keyboard halves the screen)
+  const key = [screenRev, innerWidth, innerHeight, paceBar.hidden, paceBar.childElementCount, reactBar.hidden, sizeIx].join('|');
+  if (!force && key === lastFillKey) return;
+  lastFillKey = key;
+  const said = /** @type {HTMLElement[]} */ ([...gameView.querySelectorAll('.said')]);
+  const lists = /** @type {HTMLElement[]} */ ([...gameView.querySelectorAll('.vote-list.fill, .fav-pick')]);
+  const btns = lists.flatMap((l) => /** @type {HTMLElement[]} */ ([...l.children]));
+  if (!said.length && !btns.length) return;
+  const { fitSize } = window.Rumpus;
+  const scale = SIZES[sizeIx] || 1;
+  for (const el of [...said, ...btns]) el.style.fontSize = '';
+  /** @param {HTMLElement[]} els @param {number} maxPx @param {number} maxHeight */
+  const grow = (els, maxPx, maxHeight) => {
+    const sizes = els.map((el) => {
+      const base = parseFloat(getComputedStyle(el).fontSize) || 20;
+      return fitSize(el, { minPx: base, maxPx: Math.max(base, maxPx * scale), maxLines: 12, maxHeight });
+    });
+    els.forEach((el, i) => { el.dataset.fit = 'fill'; el.style.fontSize = sizes[i] + 'px'; });
+  };
+  grow(said, 44, innerHeight * 0.2);
+  gameView.style.setProperty('--ans-h', '0px');
+  const texts = btns.filter((b) => !b.querySelector('img:not(.avatar)')); // (a drawing keeps its own size)
+  if (!texts.length) return;
+  // Everything that isn't these buttons: header, prompt, gaps, pace bar, the emoji bar's room.
+  const last = paceBar.hidden ? gameView : paceBar;
+  const needs = texts.map((b) => b.offsetHeight).sort((a, b) => b - a); // at the smallest text, tallest first
+  const mine = needs.reduce((n, x) => n + x, 0);
+  const rest = last.offsetTop + last.offsetHeight - mine + Math.max(0, lastReactH) + 28 + 20; // body and #screen padding
+  // A long answer keeps the height it needs; the others share what is left.
+  let left = innerHeight - rest, n = needs.length;
+  while (n > 1 && needs[needs.length - n] > left / n) { left -= needs[needs.length - n]; n--; }
+  const h = Math.min(Math.floor(left / n), Math.round(innerHeight * 0.3));
+  if (h > 56) gameView.style.setProperty('--ans-h', h + 'px');
+  // Too many to fit without scrolling: still taller than the smallest button, so short answers read big.
+  grow(texts, 64, Math.max(h, 68));
+}
+window.addEventListener('resize', () => fillAnswers());
+if (document.fonts) void document.fonts.ready.then(() => fillAnswers(true));
 
 /** The controls a screen's HTML has (tag + the attributes a bind() keys on), in order: when this
  * changes, a patch in place could leave a control without its listener. @type {string} */

@@ -803,7 +803,7 @@ const allPages = t.pages;
     await tv.click('[data-game-id="majority"]');
     await phones[0].waitForSelector('.text-form input');
     await phones[1].waitForSelector('.text-form input');
-    await phones[1].fill('.text-form input', 'half-typed');
+    await phones[1].fill('.text-form input', 'half typed');
     const beforeOther = await phones[1].evaluate(() => {
       const field = /** @type {HTMLInputElement} */ (document.querySelector('.text-form input'));
       const bar = /** @type {HTMLElement} */ (document.getElementById('react-bar'));
@@ -814,7 +814,7 @@ const allPages = t.pages;
     await phones[0].fill('.text-form input', 'banana');
     await phones[0].click('.text-form button');
     await phones[1].waitForTimeout(400);
-    assert.strictEqual(await phones[1].inputValue('.text-form input'), 'half-typed');
+    assert.strictEqual(await phones[1].inputValue('.text-form input'), 'half typed');
     const focused = await phones[1].evaluate(() => {
       const field = /** @type {HTMLInputElement} */ (document.activeElement);
       const bar = /** @type {HTMLElement} */ (document.getElementById('react-bar'));
@@ -828,7 +828,7 @@ const allPages = t.pages;
     });
     assert.deepStrictEqual(
       { isField: focused.isField, value: focused.value, sameNode: focused.sameNode, sel: focused.sel, scroll: focused.scroll, typing: focused.typing, barVis: focused.barVis, barH: focused.barH },
-      { isField: true, value: 'half-typed', sameNode: true, sel: [2, 6, 'backward'], scroll: beforeOther.scroll, typing: true, barVis: 'hidden', barH: beforeOther.h },
+      { isField: true, value: 'half typed', sameNode: true, sel: [2, 6, 'backward'], scroll: beforeOther.scroll, typing: true, barVis: 'hidden', barH: beforeOther.h },
       'another player\'s submit keeps the same focused node, selection direction, scroll and the stable hidden reaction bar',
     );
     assert.ok(Math.abs(focused.reactH - beforeOther.h) < 1, '--react-h stays measured while typing');
@@ -1076,7 +1076,7 @@ const allPages = t.pages;
       let restore = keepInputs(); view.innerHTML = form(2); restore();
       const otherNote = /** @type {HTMLInputElement} */ (view.querySelector('input')).value;
       view.innerHTML = form(2);
-      /** @type {HTMLInputElement} */ (view.querySelector('input')).value = 'half-typed';
+      /** @type {HTMLInputElement} */ (view.querySelector('input')).value = 'half typed';
       restore = keepInputs(); view.innerHTML = form(2); restore();
       const sameNote = /** @type {HTMLInputElement} */ (view.querySelector('input')).value;
       // Selection direction, field scroll, keyed fields and non-input focus are kept too.
@@ -1100,7 +1100,7 @@ const allPages = t.pages;
       return { otherNote, sameNote, taKept, buttonFocused };
     });
     assert.strictEqual(kept.otherNote, '', 'a reply typed to one note is not carried into another note\'s box');
-    assert.strictEqual(kept.sameNote, 'half-typed', 'typing is still kept across a redraw of the same note');
+    assert.strictEqual(kept.sameNote, 'half typed', 'typing is still kept across a redraw of the same note');
     assert.deepStrictEqual(kept.taKept, { value: 'abc\ndef\nghi\njkl', sel: [1, 3, 'backward'], scroll: 12, focused: true }, 'keepInputs restores selection direction, field scroll and focus');
     assert.strictEqual(kept.buttonFocused, true, 'keepInputs restores non-input focus by key');
     await endGame();
@@ -1318,6 +1318,8 @@ const allPages = t.pages;
     assert.ok(n >= offered.length * 4, `rendered ${n} screens`);
     console.log(`    (${n} recorded screens from ${games.length} games${shrunk.length ? `; shrunk to fit: ${[...new Set(shrunk)].join(', ')}` : ''})`);
   });
+
+  await require('./answers').answerChecks({ check, browser, watch, BASE });
 
   await check('no page errors anywhere', async () => {
     assert.deepStrictEqual(errors, []);

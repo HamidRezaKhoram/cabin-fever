@@ -17,8 +17,9 @@
  */
 'use strict';
 
-const { BaseGame, cleanText } = require('./base');
+const { BaseGame, answerText } = require('./base');
 const library = require('./library');
+const { normalize: tidy } = require('../public/answer-text.js');
 const { offChartTier } = require('./rarity');
 const judgeCore = require('../public/judge-core.js');
 
@@ -83,8 +84,8 @@ function chartOf(item) {
   item.answers.forEach((row, n) => {
     const tier = Number(row[0]);
     for (const form of row.slice(1)) {
-      const k = keyOf(String(form));
-      if (k && !map.has(k)) map.set(k, { tier, name: String(row[1]), n });
+      // Its own key, and the key of how a player writes it (no apostrophe, no brackets: "wendys", "army of ants").
+      for (const k of [keyOf(String(form)), keyOf(tidy(form))]) if (k && !map.has(k)) map.set(k, { tier, name: tidy(row[1]), n });
     }
   });
   return map;
@@ -243,7 +244,7 @@ class DeepEndGame extends BaseGame {
     // Shallowest first: the deepest dive is the last thing the room sees.
     rows.sort((a, b) => (a.tier === null ? -1 : a.tier) - (b.tier === null ? -1 : b.tier) || a.gained - b.gained);
     const chart = /** @type {DeepItem} */ (this.item).answers;
-    const named = (/** @type {number} */ t) => chart.filter((r) => Number(r[0]) === t).map((r) => String(r[1]));
+    const named = (/** @type {number} */ t) => chart.filter((r) => Number(r[0]) === t).map((r) => tidy(r[1])); // (shown beside what people wrote)
     const said = new Set(rows.map((r) => keyOf(r.text)));
     this.result = {
       rows,
@@ -259,7 +260,7 @@ class DeepEndGame extends BaseGame {
   /** @param {string} id @param {Record<string, any>} payload @returns {void | boolean} */
   handleSubmit(id, payload) {
     if (this.phase === 'dd-answer' && typeof payload.text === 'string') {
-      const text = cleanText(payload.text, 40);
+      const text = answerText(payload.text, 40);
       if (!text || !keyOf(text)) return false;
       this.answers.set(id, text); // a new answer replaces the last one until time's up
       if (this.allIn(this.answers)) this.closeAnswers(); else this.push();

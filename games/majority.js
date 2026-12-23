@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const { BaseGame, cleanText } = require('./base');
+const { BaseGame, answerText } = require('./base');
 const library = require('./library');
 
 const BUILTIN = [
@@ -135,8 +135,8 @@ class MajorityGame extends BaseGame {
       if (!Number.isInteger(n) || n < 0 || n > this.room.players.size - 1) return false;
       this.bets.set(id, n);
     } else {
-      // Anything with something in it counts (emoji, any alphabet); a turned-down answer tells the phone.
-      const text = cleanText(payload.text, 40);
+      // Letters or numbers of any alphabet; nothing left (only emoji or punctuation) is turned down, and the phone told.
+      const text = answerText(payload.text, 40);
       if (!text) return false;
       this.answers.set(id, text);
     }

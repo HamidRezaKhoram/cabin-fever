@@ -40,7 +40,7 @@ test('Closest: with 8 players a 4th-place Double Down is top half: ×2 of 0, not
 }));
 
 // ---------------------------------------------------------------- Campfire Consensus (3)
-test('Consensus: emoji / Cyrillic / CJK answers count and group; an empty one is turned down', () => withGame('majority', 6, {}, ({ game }) => {
+test('Consensus: Persian / Cyrillic / CJK answers count and group; an empty or emoji-only one is turned down', () => withGame('majority', 6, {}, ({ game }) => {
   const M = require('../../games/majority');
   assert.ok(M.normalize('Кот'), 'Cyrillic survives normalizing');
   assert.strictEqual(M.normalize('КОТЫ!'), M.normalize('коты'));
@@ -49,8 +49,9 @@ test('Consensus: emoji / Cyrillic / CJK answers count and group; an empty one is
   assert.strictEqual(M.groupKey('🍌'), M.groupKey(' 🍌 '));
   assert.notStrictEqual(M.groupKey('🍌'), M.groupKey('🍎'));
   game.start();
-  assert.notStrictEqual(game.handleSubmit('p0', { text: '🍌' }), false);
-  game.handleSubmit('p1', { text: '🍌' });
+  assert.strictEqual(game.handleSubmit('p0', { text: '🍌' }), false, 'only an emoji: nothing left (written answers are letters and numbers)');
+  game.handleSubmit('p0', { text: 'گربه 🍌' });
+  game.handleSubmit('p1', { text: 'گربه' });
   game.handleSubmit('p2', { text: 'Кот' });
   game.handleSubmit('p3', { text: 'кот!' });
   game.handleSubmit('p4', { text: '猫' });
@@ -58,7 +59,7 @@ test('Consensus: emoji / Cyrillic / CJK answers count and group; an empty one is
   assert.strictEqual(game.handleSubmit('p5', { text: '   ' }), false, 'nothing in it: the phone is told');
   assert.strictEqual(game.handleSubmit('p5', {}), false);
   const groups = game.autoGroups().map((/** @type {any} */ g) => g.ids.length).sort();
-  assert.deepStrictEqual(groups, [1, 2, 2], '🍌 = 🍌, Кот = кот!, 猫 alone');
+  assert.deepStrictEqual(groups, [1, 2, 2], 'گربه = گربه, Кот = кот!, 猫 alone');
 }));
 
 // ---------------------------------------------------------------- Campfire Quips (2)
@@ -228,7 +229,7 @@ test('phone: a queued join is sent again after the link drops, and the button co
 // ---------------------------------------------------------------- the room over sockets
 const ack = (/** @type {any} */ sock, /** @type {any} */ payload) => new Promise((r) => sock.emit('player:submit', { payload }, r));
 
-test('rooms: a turned-down answer is acked ok:false; an emoji answer is taken', { timeout: 30000 }, async () => {
+test('rooms: a turned-down answer (empty, or only emoji) is acked ok:false; a written one is taken', { timeout: 30000 }, async () => {
   const srv = await startServer();
   try {
     const h = await makeHost(srv);
@@ -238,8 +239,9 @@ test('rooms: a turned-down answer is acked ok:false; an emoji answer is taken', 
     h.emit('host:startGame', { gameId: 'majority' });
     await h.phase('mr-answer');
     assert.deepStrictEqual(await ack(ps[0].sock, { text: '   ' }), { ok: false, rejected: true });
-    assert.deepStrictEqual(await ack(ps[0].sock, { text: '🍌' }), { ok: true });
-    await until(() => h.state.gameState.submittedCount === 1, 'the emoji answer counts');
+    assert.deepStrictEqual(await ack(ps[0].sock, { text: '🍌 !' }), { ok: false, rejected: true });
+    assert.deepStrictEqual(await ack(ps[0].sock, { text: 'Banana 🍌' }), { ok: true });
+    await until(() => h.state.gameState.submittedCount === 1, 'the written answer counts');
   } finally { await srv.stop(); }
 });
 
