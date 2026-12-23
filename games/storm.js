@@ -25,12 +25,12 @@ const WIN = 500, ACCUSE_RIGHT = 100, UNSEEN = 200, LUCKY = 100, UNMASK = 150;
 /** @typedef {'cottager' | 'lookout' | 'handyman' | 'snoop' | 'raccoon' | 'sly'} RoleId */
 /** @type {Record<RoleId, { name: string, side: 'cottage' | 'raccoon', desc: string }>} */
 const ROLES = {
-  cottager: { name: 'Cottager', side: 'cottage', desc: 'Get three chores done before the storm. Find the raccoons.' },
+  cottager: { name: 'Cottager', side: 'cottage', desc: 'Get {need} chores done before the storm. Find the raccoons.' },
   lookout: { name: 'Lookout', side: 'cottage', desc: 'You saw two guests sneaking around the bins: one of them is a raccoon. Careful — if the cottage wins, the raccoons get one guess at who you are to steal it.' },
   handyman: { name: 'Handyman', side: 'cottage', desc: 'Once per game, on a crew, you can Fix It: one sabotage is cancelled.' },
   snoop: { name: 'Snoop', side: 'cottage', desc: 'Once per game, after a chore, peek at one crew member’s card.' },
-  raccoon: { name: 'Raccoon', side: 'raccoon', desc: 'Ruin three chores (or let the storm win). You know the other raccoons. Once per game: Double Trouble — one sabotage that counts twice and can’t be fixed. Lose? Unmask the Lookout to steal the win.' },
-  sly: { name: 'Sly Raccoon', side: 'raccoon', desc: 'A raccoon the Lookout can’t spot. Ruin three chores; Double Trouble once per game; unmask the Lookout to steal a loss.' },
+  raccoon: { name: 'Raccoon', side: 'raccoon', desc: 'Ruin {need} chores (or let the storm win). You know the other raccoons. Once per game: Double Trouble — one sabotage that counts twice and can’t be fixed. Lose? Unmask the Lookout to steal the win.' },
+  sly: { name: 'Sly Raccoon', side: 'raccoon', desc: 'A raccoon the Lookout can’t spot. Ruin {need} chores; Double Trouble once per game; unmask the Lookout to steal a loss.' },
 };
 
 /** @typedef {'big' | 'thunder' | 'outage' | 'bonfire' | 'bear' | 'lucky' | 'leaky' | 'calm' | 'wind' | 'cold'} EventId */
@@ -49,10 +49,13 @@ const EVENTS = {
 };
 const CHORES = ['Stack the woodpile', 'Pull the canoes up the shore', 'Fix the generator', 'Tie down the dock', 'Board up the windows', 'Bring in the laundry', 'Clear the eavestroughs', 'Light the lanterns'];
 
-/** Crew size per chore for n players. @param {number} n */
-function crewSizes(n) {
+const WORDS = ['no', 'one', 'two', 'three', 'four'];
+
+/** Crew size per chore for n players (a longer game's extra chores need the biggest crews again).
+ * @param {number} n @param {number} [chores] */
+function crewSizes(n, chores = 5) {
   const t = n <= 4 ? [2, 2, 2, 3, 3] : n === 5 ? [2, 3, 2, 3, 3] : n === 6 ? [2, 3, 4, 3, 4] : n === 7 ? [2, 3, 3, 4, 4] : [3, 4, 4, 5, 5];
-  return t.map((x) => Math.min(x, n - 1));
+  return [...t, ...t.slice(3)].slice(0, chores).map((x) => Math.min(x, n - 1));
 }
 
 /** The role deck for n players (shuffled onto them by the game). @param {number} n @returns {RoleId[]} */
@@ -80,11 +83,13 @@ class StormGame extends BaseGame {
     this.roles = new Map(ids.map((id, i) => [id, deck[i]]));
     /** @type {string[]} seat order (leaders rotate) */
     this.seats = this.rng.shuffle(this.playerIds());
-    this.sizes = crewSizes(ids.length);
-    this.totalRounds = 5;
+    this.totalRounds = this.rounds(5);
+    /** Chores either side needs: more than half. */
+    this.need = Math.floor(this.totalRounds / 2) + 1;
+    this.sizes = crewSizes(ids.length, this.totalRounds);
     /** @type {(boolean | null)[]} */
-    this.chores = [null, null, null, null, null];
-    this.choreNames = this.rng.shuffle([...CHORES]).slice(0, 5);
+    this.chores = Array(this.totalRounds).fill(null);
+    this.choreNames = this.rng.shuffle([...CHORES]).slice(0, this.totalRounds);
     /** @type {EventId[]} */
     this.events = this.rng.shuffle(/** @type {EventId[]} */ (Object.keys(EVENTS)));
     this.leaderIdx = 0;
@@ -149,6 +154,8 @@ class StormGame extends BaseGame {
     this.approved = false;
   }
 
+  /** How many chores decide the game, in words. @param {boolean} [cap] */
+  needWord(cap = false) { const w = WORDS[this.need] || String(this.need); return cap ? w[0].toUpperCase() + w.slice(1) : w; }
   /** @param {string} id */
   side(id) { const r = this.roles.get(id); return r ? ROLES[r].side : 'cottage'; }
   leader() { return this.seats[this.leaderIdx % this.seats.length]; }
@@ -273,8 +280,8 @@ class StormGame extends BaseGame {
     }
     this.reveal = { ok, cards, fixed, needed, index: i };
     const done = this.chores.filter((c) => c === true).length, ruined = this.chores.filter((c) => c === false).length;
-    if (done >= 3) { this.winner = 'cottage'; this.winReason = 'Three chores done — the cottage is ready for the storm!'; }
-    else if (ruined >= 3) { this.winner = 'raccoon'; this.winReason = 'Three chores ruined — the raccoons are feasting in the wreckage.'; }
+    if (done >= this.need) { this.winner = 'cottage'; this.winReason = `${this.needWord(true)} chores done — the cottage is ready for the storm!`; }
+    else if (ruined >= this.need) { this.winner = 'raccoon'; this.winReason = `${this.needWord(true)} chores ruined — the raccoons are feasting in the wreckage.`; }
     this.phase = 'st-reveal';
     // The cards flip one by one on the TV: nobody (phones, the board, the narrator) learns the result
     // before the last one is over. Then everyone is told.
@@ -475,7 +482,7 @@ class StormGame extends BaseGame {
     return {
       gameState: { ...this.boardView(), votes: this.votesView(), reveal: this.phase === 'st-reveal' && this.flipped() ? { ok: this.reveal && this.reveal.ok } : null },
       you: {
-        role: { id: r, ...ROLES[r] },
+        role: { id: r, ...ROLES[r], desc: ROLES[r].desc.replace('{need}', this.needWord()) },
         // Raccoons know each other; the Lookout knows one (non-Sly) raccoon.
         allies: raccoon ? this.playerIds().filter((x) => x !== id && this.side(x) === 'raccoon').map((x) => this.nick(x)) : [],
         sighting: r === 'lookout' ? this.sightingNames : [],

@@ -20,6 +20,7 @@
     "public/avatar-maker.js",
     "public/fx.js",
     "public/games.js",
+    "public/mg-howto.js",
     "public/narrator-audio.js",
     "public/host-character.js",
     "public/judge.js",

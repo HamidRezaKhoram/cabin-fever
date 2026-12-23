@@ -12,7 +12,7 @@ test('host gets a 4-letter room code without I or O, plus a resume token', async
   assert.match(h.code, /^[A-HJ-NP-Z]{4}$/);
   assert.match(h.hostToken, /^[0-9a-f]{32}$/);
   await until(() => h.state && h.state.phase === 'lobby', 'lobby state');
-  assert.deepStrictEqual(h.state.settings, { rounds: null, timerScale: 1, spicy: true, teams: false, lang: 'en', perGame: {} });
+  assert.deepStrictEqual(h.state.settings, { rounds: null, timerScale: 1, spicy: true, teams: false, tutorial: true, lang: 'en', perGame: {} });
   assert.strictEqual(h.state.availableGames.length, 16, 'every game on offer (The Deep End is the 16th)');
 });
 
@@ -136,12 +136,12 @@ test('settings are validated', async () => {
   const h = await makeHost(srv);
   h.emit('host:settings', { rounds: 5, timerScale: 1.5, spicy: false, teams: false });
   await until(() => h.state.settings.rounds === 5, 'rounds 5');
-  assert.deepStrictEqual(h.state.settings, { rounds: 5, timerScale: 1.5, spicy: false, teams: false, lang: 'en', perGame: {} });
+  assert.deepStrictEqual(h.state.settings, { rounds: 5, timerScale: 1.5, spicy: false, teams: false, tutorial: true, lang: 'en', perGame: {} });
   h.emit('host:settings', { rounds: 0, timerScale: 3, spicy: 'yes' });
   h.emit('host:settings', { rounds: 21 });
   h.emit('host:settings', { timerScale: 2 }); // valid marker, processed after the invalid ones
   await until(() => h.state.settings.timerScale === 2, 'marker applied');
-  assert.deepStrictEqual(h.state.settings, { rounds: 5, timerScale: 2, spicy: false, teams: false, lang: 'en', perGame: {} });
+  assert.deepStrictEqual(h.state.settings, { rounds: 5, timerScale: 2, spicy: false, teams: false, tutorial: true, lang: 'en', perGame: {} });
   h.emit('host:settings', { rounds: null, timerScale: 0.6, spicy: true });
   await until(() => h.state.settings.rounds === null && h.state.settings.timerScale === 0.6 && h.state.settings.spicy, 'reset');
 });
@@ -152,13 +152,14 @@ test('per-game rounds and timer: offered per game, override ⚙ Settings for tha
   const play = (id) => h.state.availableGames.find((g) => g.id === id).play;
   assert.deepStrictEqual(play('trivia').rounds.opts, [5, 10, 15, 20]);
   assert.strictEqual(play('looncall').timed, false, 'a rhythm game has no answer timer');
-  assert.strictEqual(play('telephone').rounds, null, 'one step per player: no length to pick');
+  assert.ok(h.state.availableGames.every((g) => g.play.rounds && g.play.rounds.opts.length >= 3), 'every game has a length to pick');
+  assert.deepStrictEqual(play('storm').rounds.opts, [3, 5, 7], 'an odd number of chores: always a winner');
   h.emit('host:settings', { rounds: 5, timerScale: 1.5 });
   h.emit('host:settings', { game: 'trivia', rounds: 15 });
   h.emit('host:settings', { game: 'trivia', timerScale: 2 });
   h.emit('host:settings', { game: 'trivia', rounds: 7 }); // not one of trivia's choices
   h.emit('host:settings', { game: 'looncall', timerScale: 2 }); // real-time: no timer choice
-  h.emit('host:settings', { game: 'telephone', rounds: 3 }); // sizes itself
+  h.emit('host:settings', { game: 'storm', rounds: 4 }); // even: could tie
   h.emit('host:settings', { game: 'nosuchgame', rounds: 5 });
   h.emit('host:settings', { game: 'closest', rounds: 8 });
   await until(() => h.state.settings.perGame.closest, 'marker applied');
@@ -173,6 +174,8 @@ test('per-game rounds and timer: offered per game, override ⚙ Settings for tha
   assert.strictEqual(roundsFor('closest', st, 10), 5, '⚙ Settings');
   assert.strictEqual(roundsFor('looncall', { ...st, rounds: 10 }, 3), 3, '⚙ Settings kept within what the game offers');
   assert.strictEqual(roundsFor('crush', { rounds: null }, 4), 4, 'the game\'s own default');
+  assert.strictEqual(roundsFor('telephone', { rounds: 10 }, 1), 1, 'a whole trip per round: only its own choice makes it longer');
+  assert.strictEqual(roundsFor('storm', { rounds: 10, perGame: { storm: { rounds: 7 } } }, 5), 7);
   assert.strictEqual(timerScaleFor('trivia', st), 2);
   assert.strictEqual(timerScaleFor('closest', st), 1.5);
   assert.strictEqual(timerScaleFor('minigames', st), 1, 'real-time games ignore the answer timer');

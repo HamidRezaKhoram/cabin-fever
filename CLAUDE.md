@@ -146,6 +146,10 @@ testing tools: `docs/design/testing-and-bots.md`. The short version:
   isolated (server.js / sw.js headers) so that worker gets threads. `Rumpus.host.voiceInfo()`.
   `docker build --target lite` (Raspberry Pi): only the uint8 model, no native runtime,
   `RUMPUS_SERVER_VOICE=0` → the TV speaks; ~0.7 GB image, ~40 MB idle.
+  **Every line is spoken**: a line the natural voice can't start in 2–5 s (by length, `firstPartMs`), or that comes
+  while the model still loads (2.5 s), is read by the classic voice — never dropped. The first screen's prompt is
+  read when the title card leaves (`narratePrompt`); a game's `narrate` line replaces the prompt. The worker
+  reports jobs it drops for newer ones (`{dropped}`), and preparation never replaces waiting speech.
 - **Browser build links** (`web/net.js`): 2 s heartbeat; silent 7 s = asleep; the TV keeps a phone's
   WebRTC link 45 s so a short nap resumes without the broker (`net:resync`). JSON serialization.
 - **Offline after first load** (`web/offline.js` + `sw-template.js`): the TV shows a progress bar
@@ -166,8 +170,12 @@ testing tools: `docs/design/testing-and-bots.md`. The short version:
   (and swallows the click that follows); the emoji bar hides while typing (`body.typing`); the page keeps
   room under the bar for its measured height (`--react-h`). iPhone haptics (`haptic` → hidden switch)
   never take the focus from a text field (that closed the keyboard and ate the first tap on Send).
+- **Cottage Olympics how-to slides** (`public/mg-howto.js`, room setting `tutorial`, on by default): three captioned
+  drawings per event during `mg-intro`, timed by the server (`how: {at, ms}`); a new event needs its three slides
+  (a unit test checks).
 - **Per-game rounds / timer** (`games/play-options.js`): each game's length choices (`rounds.opts`, `unit`;
-  null = sizes itself) and whether the answer timer applies (`timed: false` for real-time games). The TV
+  null = sizes itself; `own` = ⚙ Settings' room-wide number doesn't touch it: Message in a Bottle's trips,
+  Storm Watch's 3/5/7 chores) and whether the answer timer applies (`timed: false` for real-time games). The TV
   menu's description box has `#game-rounds` / `#game-timer` (`host:settings {game, rounds | timerScale}`,
   null = back to default) → `room.settings.perGame`; ⚙ Settings is the room-wide default, kept within each
   game's range (`roundsFor`, `timerScaleFor`; games call `this.rounds(def)` / `this.timerScale()`).
@@ -175,6 +183,9 @@ testing tools: `docs/design/testing-and-bots.md`. The short version:
   can't look up. A phone that knocks without a link → `cf:phone-stuck` → the TV offers "📶 Help phones find
   the TV" (`showLanAddress`: microphone permission makes Chrome show the real address; the mic is stopped
   at once). Tested end to end in `test/ui/pages.js` (Chrome with hiding on; `.local` candidates dropped).
+  The box shows by itself only until a phone has linked once in this TV tab (`stuckWatch` in `web/net.js`,
+  `cf.linked` in sessionStorage: later failures are phones that slept or reloaded) and never again after
+  "Not now"; ⚙ Settings → 📶 opens it any time (`cf:lan-help`).
 - **The Deep End's answer judge** (`public/judge.js` → `judge-worker.js`, maths in `judge-core.js`): gte-small
   (34 MB, fetched with the voice into `tts/judge/`, shares `tts/ort/`) scores off-chart answers on the TV against
   each category's centre (`public/judge-centroids.json`, `tools/judge-centroids.js` — rerun after chart changes).

@@ -17,7 +17,7 @@
  * Messages in:  {id, parts: string[], voice, background?} · {id, text: '', dtype} (load now)
  *               {cancel: true} · {cancelId} · {boost: true, id}
  * Messages out: {id, k, rate, samples: Float32Array, last, background, queueMs, inferenceMs, madeAt}
- *               per part · {id, ready, threads} · {id, k, error}
+ *               per part · {id, ready, threads} · {id, k, error} · {id, dropped} (a newer line took its place)
  * AGPLv3 — see LICENSE.
  */
 import { createNewestWins } from './tts-queue.mjs';
@@ -76,7 +76,8 @@ async function run(msg, isCurrent) {
   }
 }
 
-const queue = createNewestWins(run);
+// The TV must hear about a job that gave way: it would wait for it (and stay silent) otherwise.
+const queue = createNewestWins(run, (job) => self.postMessage({ id: job.id, dropped: true }));
 self.onmessage = (e) => {
   const msg = e.data || {};
   if (msg.cancel) { queue.cancelForeground(); return; }

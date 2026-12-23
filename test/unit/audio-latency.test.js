@@ -265,7 +265,10 @@ function fakeAudio() {
   return ctx;
 }
 
-function createHost() {
+/** @param {any} [voice] what /api/voice answers */
+function createHost(voice = { available: true, status: 'ready', server: false, dtype: 'uint8' }) {
+  /** @type {string[]} lines the classic voice was asked for */
+  const classicLines = [];
   const audio = fakeAudio();
   /** @type {{ posted: any[], onmessage: ((e: any) => void) | null, onerror: (() => void) | null }[]} */
   const workers = [];
@@ -311,7 +314,11 @@ function createHost() {
   const windowObj = { Rumpus: R, crossOriginIsolated: true };
   const fetch = async (/** @type {string} */ url) => {
     if (url === '/api/voice') {
-      return { ok: true, json: async () => ({ available: true, status: 'ready', server: false, dtype: 'uint8' }) };
+      return { ok: true, json: async () => voice };
+    }
+    if (url.startsWith('/api/tts?text=')) {
+      classicLines.push(decodeURIComponent(url.slice('/api/tts?text='.length)));
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
     }
     throw new Error('unexpected fetch ' + url);
   };
@@ -330,7 +337,9 @@ function createHost() {
   vm.runInNewContext(read('public/host-character.js'), context);
   const host = windowObj.Rumpus.host;
   return {
-    host, audio, workers, bubbles, R,
+    host, audio, workers, bubbles, R, classicLines,
+    /** Run the pending timers of this length. @param {(ms: number) => boolean} which */
+    fire(which) { for (const [id, t] of [...timers]) if (which(t.ms)) { timers.delete(id); t.fn(); } },
     get duckCalls() { return duckCalls; },
     get pose() { return roccoPose; },
     clockNow: () => clock,
@@ -467,7 +476,7 @@ test('host prefetch prepares only the same current public line, and still says i
   /** @type {{ fn: () => void, ms: number }[]} */
   const timers = [];
   const context = vm.createContext({
-    Date, state: { phase: 'trivia-question' }, isRevealPhase: () => false,
+    Date, state: { phase: 'trivia-question' }, isRevealPhase: (/** @type {string} */ p) => /reveal/.test(p),
     window: { Rumpus: { host: {
       prepare: (/** @type {string} */ text) => { calls.push(['prepare', text]); return Promise.resolve(true); },
       say: (/** @type {string} */ text) => { calls.push(['say', text]); },
@@ -492,6 +501,19 @@ test('host prefetch prepares only the same current public line, and still says i
   fn({ prompt: 'Immediate public prompt' });
   assert.deepStrictEqual(calls, [['say', 'Immediate public prompt']]);
   assert.strictEqual(timers.length, 0);
+
+  // Everyone answered before the intro card left: the old screen's line isn't read over the new one.
+  calls.length = 0;
+  vm.runInContext('introUntil = Date.now() + 4000', context);
+  fn({ prompt: 'A question that is already over' });
+  vm.runInContext("state.phase = 'cg-reveal'", context);
+  timers[0].fn();
+  assert.deepStrictEqual(calls, [['prepare', 'A question that is already over']]);
+  // A game's own line takes the prompt's place.
+  vm.runInContext("introUntil = 0; state.phase = 'dd-answer'", context);
+  calls.length = 0;
+  fn({ prompt: 'Name a fish' }, 'Name a fish. Dive deep.');
+  assert.deepStrictEqual(calls, [['say', 'Name a fish. Dive deep.']]);
 });
 
 test('game-specific narration uses the existing 400 ms delay for background preparation only', () => {
@@ -532,7 +554,7 @@ test('game-specific narration uses the existing 400 ms delay for background prep
 test('browser worker script uses the serialized newest-wins queue and guards postMessage after awaits', () => {
   const worker = read('public/tts-worker.js');
   assert.match(worker, /import \{ createNewestWins \} from '\.\/tts-queue\.mjs'/);
-  assert.match(worker, /const queue = createNewestWins\(run\)/);
+  assert.match(worker, /const queue = createNewestWins\(run, /);
   assert.match(worker, /if \(!isCurrent\(\)\) return;/);
   assert.match(worker, /self\.postMessage\(\{[\s\S]*?queueMs:[\s\S]*?inferenceMs:/);
   assert.match(worker, /madeAt/);
@@ -540,4 +562,107 @@ test('browser worker script uses the serialized newest-wins queue and guards pos
   assert.match(worker, /queue\.cancel\(msg\.cancelId\)/);
   const html = read('public/host.html');
   assert.ok(html.indexOf('/narrator-audio.js') < html.indexOf('/host-character.js'));
+});
+
+// ---- every line is spoken (Dec 2026: questions were sometimes not read)
+test('a line the natural voice cannot start in time is read by the classic voice; a long first part gets longer', async () => {
+  const f = await readyWorkerHost();
+  const waits = () => [...f.timers.values()].map((t) => t.ms).filter((ms) => ms >= 2000);
+  f.host.say('Who is it?');
+  await settle();
+  const short = Math.max(...waits());
+  f.fire((ms) => ms === short);
+  await settle();
+  assert.deepStrictEqual(f.classicLines, ['Who is it?'], 'late: spoken anyway');
+  assert.strictEqual(f.audio.sources.length, 1);
+
+  const question = 'What name is given to the unripe, whole or ground berries of the climbing vine Piper nigrum that people use in kitchens?';
+  f.host.say(question);
+  await settle();
+  const long = Math.max(...waits());
+  assert.ok(short >= 2000 && long > short + 500 && long <= 5000, `${short} ms, then ${long} ms`);
+  f.fire((ms) => ms === long);
+  await settle();
+  assert.strictEqual(f.classicLines[1], question);
+
+  // Two late lines in a row: classic from the start.
+  const posted = f.workers[0].posted.length;
+  f.host.say('Third line.');
+  await settle();
+  assert.deepStrictEqual(f.classicLines.slice(2), ['Third line.']);
+  assert.ok(!f.workers[0].posted.slice(posted).some((m) => m.parts));
+});
+
+test('a line said while the natural voice still loads: the natural voice if it is ready soon, else the classic one, never both', async () => {
+  const slow = createHost();
+  await settle();
+  slow.host.say('Too early.');
+  await settle();
+  slow.fire((ms) => ms === 2500);
+  await settle();
+  assert.deepStrictEqual(slow.classicLines, ['Too early.']);
+  slow.deliver({ ready: true, threads: 2 });
+  await settle();
+  assert.ok(!slow.workers[0].posted.some((m) => m.parts), 'not said again');
+
+  const soon = createHost();
+  await settle();
+  soon.host.say('Just in time.');
+  await settle();
+  soon.deliver({ ready: true, threads: 2 });
+  await settle();
+  soon.fire((ms) => ms === 2500);
+  await settle();
+  assert.deepStrictEqual(soon.classicLines, []);
+  assert.deepStrictEqual([...soon.workers[0].posted.at(-1).parts], ['Just in time.']);
+
+  // It turns out there is no natural voice at all.
+  const none = createHost({ available: false });
+  none.host.say('Anyone there?');
+  await settle();
+  assert.deepStrictEqual(none.classicLines, ['Anyone there?']);
+});
+
+test('the worker says which jobs gave way to a newer one (not the cancelled ones)', async () => {
+  const { createNewestWins } = await import(pathToFileURL(path.join(ROOT, 'public/tts-queue.mjs')).href);
+  const gate = deferred();
+  /** @type {number[]} */ const dropped = [];
+  const queue = createNewestWins(() => gate.promise, (/** @type {{ id: number }} */ j) => dropped.push(j.id));
+  queue.submit({ id: 1, background: true });
+  queue.submit({ id: 2 }); // speech over preparation
+  assert.deepStrictEqual(dropped, [1]);
+  queue.submit({ id: 3, background: true }); // waits behind the pending speech? No room: refused
+  assert.deepStrictEqual(dropped, [1, 3]);
+  queue.cancel(2);
+  gate.resolve();
+  await queue.idle();
+  assert.deepStrictEqual(dropped, [1, 3]);
+  assert.match(read('public/tts-worker.js'), /postMessage\(\{ id: job\.id, dropped: true \}\)/);
+});
+
+test('a prepared line the worker dropped is made again when it is said, instead of waiting for it in silence', async () => {
+  const f = await readyWorkerHost();
+  const jobs = (/** @type {string} */ t) => f.workers[0].posted.filter((m) => m.parts && m.parts[0] === t);
+  const chunk = { k: 0, rate: 24000, samples: new Float32Array(4800), last: true };
+  // Dropped before it is said.
+  const prepared = f.host.prepare('The question?');
+  await settle();
+  f.deliver({ id: jobs('The question?')[0].id, dropped: true });
+  assert.strictEqual(await prepared, false);
+  f.host.say('The question?');
+  await settle();
+  assert.strictEqual(jobs('The question?').length, 2, 'a fresh job');
+  f.deliver({ ...chunk, id: jobs('The question?')[1].id });
+  assert.strictEqual(f.audio.sources.length, 1);
+  // Said first, then the news of the drop arrives.
+  void f.host.prepare('Another one?');
+  await settle();
+  f.host.say('Another one?');
+  await settle();
+  f.deliver({ id: jobs('Another one?')[0].id, dropped: true });
+  assert.strictEqual(jobs('Another one?').length, 2);
+  assert.strictEqual(jobs('Another one?')[1].background, false);
+  f.deliver({ ...chunk, id: jobs('Another one?')[1].id });
+  assert.strictEqual(f.audio.sources.length, 2);
+  assert.deepStrictEqual(f.classicLines, []);
 });

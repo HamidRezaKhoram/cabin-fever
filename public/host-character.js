@@ -10,8 +10,9 @@
  *  3. the browser's speechSynthesis (the GitHub Pages build without the model, or no server voice).
  * Kokoro speaks a line part by part (sentences / clauses), so it starts after the first part; a new
  * line cuts the old one off, so it never lags behind the screen. It needs the TV page to be
- * cross-origin isolated (multi-threaded: server.js headers, sw.js on GitHub Pages). A TV too slow
- * for it (2 lines in a row late) switches to the classic voice.
+ * cross-origin isolated (multi-threaded: server.js headers, sw.js on GitHub Pages).
+ * Every line is spoken: one the natural voice can't start in time (or while it still loads) is read by
+ * the classic voice, and a TV too slow for it (2 lines in a row late) stays with the classic voice.
  * Animation runs on the shared 30 fps clock. AGPLv3 — see LICENSE.
  */
 'use strict';
@@ -66,8 +67,8 @@
   let seq = 0;
   const C = /** @type {any} */ (window).CABIN;
   const base = C ? '' : '/';
-  /** A line asked for while either model was still loading: only the newest one may play later. */
-  /** @type {{ t: string, at: number, trace: VoiceTrace } | null} */
+  /** A line asked for while either model was still loading: only the newest one, and only for LOADING_MS. */
+  /** @type {{ t: string, trace: VoiceTrace } | null} */
   let waiting = null;
   /** @type {ReturnType<typeof setTimeout> | null} */
   let voicePoll = null;
@@ -86,9 +87,15 @@
     if (voicePoll) { clearTimeout(voicePoll); voicePoll = null; }
     engine = e; info.engine = e;
     const w = waiting; waiting = null;
-    if (w && Date.now() - w.at < 2500 && enabled) void speakNatural(w.t, { trace: w.trace });
+    if (w && enabled) void speakNatural(w.t, { trace: w.trace });
     flushPrepare();
   };
+  /** The line that waited for the natural voice won't get it: the classic voice reads it. */
+  function speakWaiting() {
+    const w = waiting;
+    waiting = null;
+    if (w && enabled) void classic(w.t, false);
+  }
   /** The model in a worker on this TV (GitHub Pages, or a server without the native runtime). @param {string | null} dtype */
   function startWorker(dtype) {
     if (worker || engine === 'worker') return;
@@ -104,6 +111,7 @@
         }
         const routed = workerJobs.get(d.id);
         if (!routed) return; // an old line: dropped
+        if (d.dropped) { redoJob(routed.job); return; }
         if (d.error || !d.samples) { finishJob(routed.job, false); return; }
         const index = routed.indexes[d.k];
         if (index == null) return; // malformed/old chunk number: ignore it
@@ -118,12 +126,12 @@
         });
       };
       worker.onerror = () => {
-        worker = null; engine = 'none'; info.engine = 'none'; waiting = null;
+        worker = null; engine = 'none'; info.engine = 'none'; speakWaiting();
         for (const { job } of workerJobs.values()) finishJob(job, false);
         failPrepare();
       };
       worker.postMessage({ id: 0, text: '', dtype }); // load the model now, while the room fills up
-    } catch (e) { worker = null; engine = 'none'; info.engine = 'none'; waiting = null; failPrepare(); }
+    } catch (e) { worker = null; engine = 'none'; info.engine = 'none'; speakWaiting(); failPrepare(); }
   }
   // Native startup is asynchronous. Poll its state rather than treating loading as ready; a failed
   // native model selects the browser worker on the next response.
@@ -137,8 +145,8 @@
         return;
       }
       if (route === 'worker') return startWorker(v && typeof v.dtype === 'string' ? v.dtype : null);
-      engine = 'none'; info.engine = 'none'; waiting = null; failPrepare();
-    }).catch(() => { engine = 'none'; info.engine = 'none'; waiting = null; failPrepare(); });
+      engine = 'none'; info.engine = 'none'; speakWaiting(); failPrepare();
+    }).catch(() => { engine = 'none'; info.engine = 'none'; speakWaiting(); failPrepare(); });
   }
   checkVoice();
 
@@ -172,9 +180,13 @@
   const prepareWaiting = new Map();
   /** Lines in a row whose first part came too late: this TV can't keep up → classic voice. */
   let lateLines = 0;
-  /** The first sound of a line must come within this long, or the line is skipped (its text is on
-   * screen): a voice that trails the text is worse than none. Two such lines in a row → classic voice. */
-  const FIRST_PART_MS = 2000;
+  /** How long a line may wait for its first sound; then the classic voice reads it (a skipped line left
+   * questions unread). A part is made whole, so a long first sentence needs longer: the Docker voice takes
+   * 1.5 s for 30 characters and 4 s for 96 on a laptop (measured Dec 2026: a flat 2 s cut off every long
+   * question). Two late lines in a row → classic voice from then on. @param {string} first */
+  const firstPartMs = (first) => Math.min(5000, 2000 + 35 * first.length);
+  /** How long a line waits for a voice that is still loading (the model can take minutes to download). */
+  const LOADING_MS = 2500;
   const LATE_LIMIT = 2;
 
   /** @type {AbortController | null} */
@@ -237,6 +249,17 @@
     workerJobs.delete(job.id);
     job.done(ok);
     if (!ok) for (const listener of [...job.listeners]) listener.fail();
+  }
+
+  /** The worker dropped this job for a newer one. Silent preparation just ends; if the current line has
+   * joined it since, what is still missing is asked for again. @param {EnsureJob} job */
+  function redoJob(job) {
+    if (!worker || !activeSpeech || activeSpeech.job !== job) { finishJob(job, false); return; }
+    workerJobs.delete(job.id);
+    job.id = ++jobSeq;
+    const indexes = job.list.map((_, k) => k).filter((k) => !job.buffers.has(k));
+    workerJobs.set(job.id, { job, indexes });
+    worker.postMessage({ id: job.id, parts: indexes.map((k) => job.list[k]), voice: job.voice, background: false });
   }
 
   /** Cache and fan out one completed chunk to every listener (speech and silent preparation).
@@ -390,7 +413,12 @@
     const done = opt.done || (() => {});
     const trace = opt.trace || R.narratorAudio.createTrace();
     traces.speak = trace;
-    if (engine === 'loading') { waiting = { t, at: Date.now(), trace }; done(false); return; } // loading is not lateness
+    if (engine === 'loading') { // loading is not lateness
+      const w = waiting = { t, trace };
+      setTimeout(() => { if (waiting === w) speakWaiting(); }, LOADING_MS);
+      done(false);
+      return;
+    }
     trace.mark('ready');
     const id = ++seq;
     const ctx = await audio();
@@ -410,7 +438,8 @@
       if (lateLines >= LATE_LIMIT) console.warn('[narrator] this TV is too slow for the natural voice — using the classic one');
       stopNatural();
       done(false);
-    }, opt.patience || FIRST_PART_MS);
+      void classic(t, false);
+    }, opt.patience || firstPartMs(list[0] || ''));
     const play = (/** @type {number} */ k, /** @type {AudioBuffer} */ buf, /** @type {VoiceMeta} */ meta) => {
       trace.chunk(k, { ...meta, durationMs: buf.duration * 1000 });
       early.set(k, buf);

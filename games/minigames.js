@@ -12,6 +12,10 @@ const { BaseGame } = require('./base');
 
 const env = (/** @type {string} */ k, /** @type {number} */ d) => parseInt(process.env[k] || String(d), 10);
 const INTRO_MS = env('RUMPUS_MG_INTRO_MS', 3500);
+// How-to slides (room setting `tutorial`): three per event, instead of the short intro. The game's first event waits
+// for the title card (4 s, public/host.js showIntro) to leave. Both follow INTRO_MS, so fast tests stay fast.
+const SLIDE_MS = env('RUMPUS_MG_SLIDE_MS', Math.round(INTRO_MS * 0.8));
+const CARD_WAIT_MS = Math.round(INTRO_MS * 1.15);
 // Playtest: 6 s result screens were the main dead air between minis.
 const RESULT_MS = env('RUMPUS_MG_RESULT_MS', 4500);
 const TUG_MS = env('RUMPUS_MG_TUG_MS', 15000);
@@ -115,6 +119,8 @@ class MinigamesGame extends BaseGame {
     this.lastThrow = new Map();
     this.goAt = 0;
     this.playStart = 0;
+    /** The how-to slides: when the first one starts and how long each stays. @type {{ at: number, ms: number } | null} */
+    this.how = null;
     /** @type {{x:number,y:number,d:number}[]} */
     this.flies = [];
     /** Per-mini random parameters (seeded, bounded), sent to phones that need them. @type {Record<string, any>} */
@@ -146,7 +152,9 @@ class MinigamesGame extends BaseGame {
     this.bucket = new Map(); this.lastSide = new Map();
     this.result = null; this.sub = ''; this.params = this.makeParams(this.mini);
     this.phase = 'mg-intro';
-    this.setTimer(INTRO_MS, () => this.play(), false);
+    const wait = this.round === 1 ? CARD_WAIT_MS : 0;
+    this.how = this.room.settings && this.room.settings.tutorial !== false ? { at: Date.now() + wait, ms: SLIDE_MS } : null;
+    this.setTimer(this.how ? wait + SLIDE_MS * 3 : INTRO_MS, () => this.play(), false);
     this.push();
   }
 
@@ -561,6 +569,7 @@ class MinigamesGame extends BaseGame {
   hostView() {
     const c = this.common();
     if (this.phase === 'mg-result') return { ...c, result: this.result };
+    if (this.phase === 'mg-intro') return { ...c, how: this.how };
     if (this.phase === 'mg-play' && (this.mini === 'tug' || this.mini === 'paddle')) {
       return this.teamsOn() && this.mini === 'tug'
         ? { ...c, tug: { ...this.tugTotals(), goal: this.tugGoal() } }

@@ -359,3 +359,58 @@ test('Bottle over sockets: each drawing reaches each screen once, in pieces smal
     await until(() => st && st.phase === 'tel-vote' && st.gameState.drawings.every((/** @type {any} */ d) => got.has(d.image.slice(6))), 'the rejoined phone has its drawings again');
   } finally { await srv.stop(); }
 });
+
+// ---------------------------------------------------------------- lengths the TV menu offers (Dec 2026)
+test('Bottle: 2 rounds = two whole trips: new phrases, pictures under new keys, then game over; 1 is the default', () => withGame('telephone', 4, { perGame: { telephone: { rounds: 2 } } }, ({ game, leave }) => {
+  const img = 'data:image/png;base64,QUJD';
+  /** Everyone plays every step, the reveal is skipped through, everyone votes. */
+  const trip = () => {
+    for (let guard = 0; guard < 20 && /^tel-(write|draw|describe)$/.test(game.phase); guard++) {
+      const draw = game.phase === 'tel-draw';
+      for (const id of game.playerIds()) game.handleSubmit(id, draw ? { image: img } : { text: 'something' });
+    }
+    assert.strictEqual(game.phase, 'tel-reveal');
+    const key = Object.keys(game.hostGameState().images)[0];
+    while (game.phase === 'tel-reveal') game.advanceReveal();
+    assert.strictEqual(game.phase, 'tel-vote');
+    for (const id of game.playerIds()) game.handleSubmit(id, { key: game.drawingList.find((/** @type {any} */ d) => d.by !== id).key });
+    return key;
+  };
+  game.start();
+  assert.deepStrictEqual([game.hostGameState().trip, game.hostGameState().trips], [1, 2]);
+  const first = trip();
+  assert.strictEqual(game.phase, 'tel-write', 'the bottles go out again');
+  assert.deepStrictEqual([game.trip, game.round, game.chains.length], [2, 1, 4]);
+  assert.ok(game.chains.every((/** @type {any} */ c) => c.entries.length === 0));
+  leave('p3'); // the second trip is dealt for whoever is here; a leaver mid-trip is covered as before
+  const second = trip();
+  assert.notStrictEqual(first, second, 'a phone must not show the first trip\'s cached picture');
+  assert.strictEqual(game.phase, 'gameover');
+}));
+
+for (const [chores, need, word] of /** @type {[number, number, string][]} */ ([[3, 2, 'two'], [5, 3, 'three'], [7, 4, 'four']])) {
+  test(`Storm Watch: best of ${chores} chores: ${need} decide it, and the roles and the ending say so`, async () => {
+    for (const side of ['cottage', 'raccoon']) {
+      await withGame('storm', 6, { perGame: { storm: { rounds: chores } } }, ({ game }) => {
+        assert.deepStrictEqual([game.chores.length, new Set(game.choreNames).size, game.sizes.length], [chores, chores, chores]);
+        assert.ok(game.sizes.every((/** @type {number} */ n) => n >= 2 && n <= 5));
+        game.start();
+        assert.ok(game.playerIds().every((/** @type {string} */ id) => !game.playerView(id).you.role.desc.includes('{')));
+        assert.ok(game.playerIds().some((/** @type {string} */ id) => game.playerView(id).you.role.desc.includes(`${word} chores`)));
+        const bad = game.playerIds().filter((/** @type {string} */ id) => game.side(id) === 'raccoon');
+        const good = game.playerIds().filter((/** @type {string} */ id) => game.side(id) !== 'raccoon');
+        for (let k = 1; k <= need; k++) {
+          game.nextChore();
+          game.event = 'calm';
+          game.crew = side === 'cottage' ? good.slice(0, 2) : [bad[0], good[0]];
+          game.cards = new Map(game.crew.map((/** @type {string} */ id) => [id, bad.includes(id) ? 'sabotage' : 'help']));
+          game.phase = 'st-crew';
+          game.playChore();
+          game.applyFate();
+          assert.strictEqual(game.winner, k === need ? side : null, `after ${k}`);
+        }
+        assert.match(game.winReason.toLowerCase(), new RegExp(`^${word} chores`));
+      });
+    }
+  });
+}

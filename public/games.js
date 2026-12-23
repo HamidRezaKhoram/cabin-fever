@@ -194,11 +194,15 @@
     for (let s = -10; s <= 10; s += 2) { g.fillRect(lx + s - 2, ground + 4 + Math.abs(s), 4, 4); }
   });
   register('minigames', {
+    // The rule, read over the slides (without them the intro is too short to speak over).
+    narrate(s) { const g = s.gameState; return s.phase === 'mg-intro' && g.how ? `${g.miniName}! ${g.rule}` : null; },
     host(s) {
       const g = s.gameState;
       const tag = `<p class="round-tag">Minigame ${g.round} of ${g.totalRounds}</p>`;
       const secs = (/** @type {number} */ ms) => (ms / 1000).toFixed(1) + ' s';
       if (s.phase === 'mg-intro') {
+        // How-to slides (public/mg-howto.js; ⚙ Settings turns them off).
+        if (g.how && window.Rumpus.mgHowto) return `${tag}<h1 class="prompt mg-title">${esc(g.miniName)}</h1>${window.Rumpus.mgHowto.html(g)}${g.mini === 'roast' ? `<p class="big-sub">Target: ${secs(g.target)}</p>` : ''}${mgGoal(g, 'big-sub')}`;
         return `${tag}<h1 class="prompt mg-title">${esc(g.miniName)}</h1><p class="big-sub mg-rule">${esc(g.rule)}</p>${g.mini === 'roast' ? `<p class="big-answer">Target: ${secs(g.target)}</p>` : ''}${mgGoal(g, 'big-answer')}`;
       }
       if (s.phase === 'mg-result') {
@@ -1877,7 +1881,7 @@
       // Doodles from people who are done float across the screen (keyed, so morph keeps them moving).
       const sea = (g.scribbles || []).length ? `<div class="scribble-sea" aria-hidden="true">${g.scribbles.map((/** @type {any} */ d) =>
         `<figure class="scribble" data-key="${d.key}" style="top:${8 + (d.key * 37) % 70}%"><img src="${pic(d.image)}" alt=""><figcaption>${esc(d.by)}</figcaption></figure>`).join('')}</div>` : '';
-      return `${roundTag(g, 'Step')}<h1>${msg}</h1><p class="big-sub">${T}</p>
+      return `${g.trips > 1 ? `<p class="round-tag">Round ${g.trip} of ${g.trips} · step ${g.round} of ${g.totalRounds}</p>` : roundTag(g, 'Step')}<h1>${msg}</h1><p class="big-sub">${T}</p>
         ${count(g.submittedCount, g.totalPlayers, 'done')}
         ${waitingRow(g.waitingOn, verb)}${sea}`;
     },

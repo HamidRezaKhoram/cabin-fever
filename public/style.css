@@ -530,7 +530,7 @@ body.play .vote-btn, body.play .hand-btn { font-size: clamp(20px, 5.6vw, 30px); 
 /* Track the Ball / Split the Rope (TV), aim pads (phone). */
 .mg-track { display: block; width: min(100%, 150vh); margin: 1vh auto 0; image-rendering: pixelated; box-shadow: 0 0 0 4px var(--edge); }
 .mg-ends { display: flex; justify-content: space-between; margin: 4px 0 0; font-family: var(--pixel); font-size: 14px; color: var(--dim); }
-body.host .mg-ends.tv { width: min(100%, 150vh); margin: 0.6vh auto 0; font-size: max(28px, 2.6vh); }
+body.host .mg-ends.tv { width: min(100%, 150vh); margin: 0.6vh auto 0; }
 .mg-goal { font-size: max(28px, 14vh); }
 .mg-goal-inline { color: var(--accent2); }
 .mg-canvas.mg-aim-track, .mg-canvas.mg-aim-split { height: 112px; margin: 12px 0 0; }
@@ -976,12 +976,23 @@ body.kbd :focus { outline: 6px solid var(--accent) !important; outline-offset: 4
 body.host .phase-view { --unzoom: 1; }
 body.host .phase-view.in-game { --unzoom: var(--shrink, 1); }
 body.host .round-tag, body.host .cat-banner, body.host .vs-meta, body.host .next-game-btn, body.host .bar-n,
-body.host .doodle-grid figcaption, body.host .byline, body.host .storm-chores li, body.host .storm-card { font-size: calc(max(28px, 2.6vh) / var(--unzoom)); }
+body.host .doodle-grid figcaption, body.host .byline, body.host .storm-card { font-size: calc(max(28px, 2.6vh) / var(--unzoom)); }
 body.host .count, body.host .lc-name { font-size: calc(max(28px, 2.8vh) / var(--unzoom)); }
+body.host .mg-ends.tv { font-size: calc(max(28px, 2.6vh) / var(--unzoom)); }
+/* Cottage Olympics how-to slides (public/mg-howto.js). */
+.mg-how { text-align: center; }
+.mg-how-pic { display: block; width: min(100%, 100vh); margin: 1vh auto; image-rendering: pixelated; box-shadow: 0 0 0 4px var(--edge); }
+body.host .mg-how-cap { margin: 1.5vh 0 0; font-size: calc(max(28px, 5vh) / var(--unzoom75, 1)); }
+/* Rocco reads the rule aloud; his bubble would cover the slide's caption, which says the same. */
+body.host:has(.mg-how) .rocco-bubble { display: none; }
 body.host .ll-chip { font-size: calc(max(28px, 3vh) / var(--unzoom)); }
 body.host ul.scored-list { font-size: calc(max(28px, 3.2vh) / var(--unzoom)); }
 body.host .cat-banner { padding: 0.8vh 1.4vh; }
-body.host .storm-chores li { width: 20vh; }
+/* 3, 5 or 7 chores: only the one being done says its name (the others are ✔, ✘ or their number), so the board is one
+   low row. With every name in it, long names wrapped onto more lines as the zoom fell: the crew vote ended at 49%. */
+body.host .storm-chores li { width: auto; min-width: calc(8vh / var(--unzoom)); min-height: 0; font-size: calc(max(28px, 2.6vh) / var(--unzoom)); }
+body.host .storm-chores li.now { padding: 0.8vh 2vh; }
+body.host .storm-chores li:not(.now) .storm-chore { display: none; }
 body.host .storm-card { width: 24vh; }
 /* More labels the Cottage Lab nightly found under 28 px once the stage zoom applied (Nov 13).
    Short single labels (category cards, timers, "nobody", Loon Call's PERFECT tag, sub-lines, "hiding among

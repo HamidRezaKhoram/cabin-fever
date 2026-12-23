@@ -46,6 +46,9 @@ class TelephoneGame extends BaseGame {
   /** @param {Room} room @param {() => void} push */
   constructor(room, push) {
     super(room, push);
+    /** Times the bottles go round: each trip is new phrases, a new order, a reveal and a vote. */
+    this.trips = this.rounds(1);
+    this.trip = 1;
     this.order = this.rng.shuffleIn(this.playerIds());
     this.n = this.order.length;
     // 6+ players: two groups pass chains among themselves, so chains stay short and
@@ -79,6 +82,26 @@ class TelephoneGame extends BaseGame {
   }
 
   start() { this.nextStep(); }
+
+  /** The vote is over: the bottles go out again, with whoever is here now, or the game ends. */
+  endTrip() {
+    if (this.trip >= this.trips || this.playerIds().length < 2) return this.gameOver();
+    this.trip += 1;
+    this.order = this.rng.shuffleIn(this.playerIds());
+    this.n = this.order.length;
+    this.split = this.n >= SPLIT_AT ? Math.floor(this.n / 2) : 0;
+    this.steps = this.split ? Math.min(this.split, this.n - this.split) : this.n;
+    this.totalRounds = this.steps;
+    this.chains = this.order.map((owner) => ({ owner, entries: /** @type {Entry[]} */ ([]) }));
+    const ideas = library.draw('telephone', this.n, { spicy: this.spicy(), lang: this.room.settings.lang });
+    this.suggestions = new Map(this.order.map((id, i) => [id, (ideas[i] && ideas[i].text) || FALLBACK[(i + this.trip) % FALLBACK.length]]));
+    this.step = -1;
+    this.favs = [];
+    this.favOpen = false;
+    this.drawingList = [];
+    this.votes = new Map();
+    this.nextStep();
+  }
 
   /** @param {number} k */
   stepType(k) {
@@ -234,7 +257,7 @@ class TelephoneGame extends BaseGame {
   beginVote() {
     this.drawingList = this.drawings();
     this.votes = new Map();
-    if (this.drawingList.length < 2) return this.gameOver();
+    if (this.drawingList.length < 2) return this.endTrip();
     this.phase = 'tel-vote';
     this.setTimer(VOTE_MS, () => this.finishVote());
     this.push();
@@ -268,7 +291,7 @@ class TelephoneGame extends BaseGame {
       const prompt = prev ? prev.content : '';
       stats.highlight(this.room, { game: 'Message in a Bottle', prompt: prompt || '', image: d.image, by: this.nick(d.by), note: `best doodle · ${top[1]} vote${top[1] === 1 ? '' : 's'}` });
     }
-    this.gameOver();
+    this.endTrip();
   }
 
   onPlayerLeft() {
@@ -290,7 +313,7 @@ class TelephoneGame extends BaseGame {
    * @param {Record<string, string>} out @param {string} key @param {string | null} data */
   pic(out, key, data) {
     if (!data) return null;
-    const k = `${this.seed}-${key}`; // unique across games: a cached key never means another picture
+    const k = `${this.seed}-${this.trip > 1 ? this.trip + '-' : ''}${key}`; // unique across games and trips: a cached key never means another picture
     out[k] = data;
     return 'cfimg:' + k;
   }
@@ -330,6 +353,7 @@ class TelephoneGame extends BaseGame {
       };
     }
     return {
+      trip: this.trip, trips: this.trips,
       stepType: this.stepType(this.step),
       submittedCount: this.done.size,
       totalPlayers: this.room.players.size,

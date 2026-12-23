@@ -108,7 +108,7 @@ const RULES = {
   twotruths: ['Your phone secretly says TRUTH or LIE', 'Answer the confession — real or made up', 'Call everyone else\'s: points for right calls and for fooling people'],
   telephone: ['Write a phrase, draw, describe, repeat', 'Watch the chains go off the rails', 'Vote for the best doodle'],
   cah: ['A Card Czar reads the prompt', 'Everyone plays their worst card', 'The Czar picks a winner — everyone else ❤ a favourite'],
-  storm: ['Secret roles: most of you are Cottagers — a few are Raccoons', 'The leader picks a crew; everyone votes; the crew secretly helps or sabotages', 'Three chores done: Cottagers win — unless the Raccoons unmask the Lookout'],
+  storm: ['Secret roles: most of you are Cottagers — a few are Raccoons', 'The leader picks a crew; everyone votes; the crew secretly helps or sabotages', 'Most chores done: Cottagers win — unless the Raccoons unmask the Lookout'],
   crush: ['Slip notes to your crushes — phones only', 'Reply, then secretly pick a date', 'It’s a date only if they pick you too'],
   lantern: ['Tilt your phone to glide (or drag on the circle)', 'Four scenes: fireflies, moonbeam, tag, lily pad, ducklings…', 'One of them: everyone steers the same raft'],
   deepend: ['Name something in the category: not the obvious thing', 'The rarer your answer, the deeper you dive', 'Off the chart? The judge 🤖 or the room decides if it counts'],
@@ -145,19 +145,22 @@ function narrateIntro(gameId) {
   const rule = (RULES[gameId] || [])[0];
   if (meta) window.Rumpus.host.say(`${meta.name}! ${rule || ''}`);
 }
-/** The main prompt of a screen (question, prompt card), read once when it appears. @param {any} g */
-function narratePrompt(g) {
-  if (!g || isRevealPhase(state.phase)) return;
-  const text = g.prompt || g.question || g.blackCard || '';
+/** The main prompt of a screen (question, prompt card), read once when it appears — or the game's own
+ * line for it. @param {any} g @param {string | null} [line] */
+function narratePrompt(g, line = null) {
+  if (!g || (!line && isRevealPhase(state.phase))) return;
+  const text = line || g.prompt || g.question || g.blackCard || '';
   if (!text || text === lastSpoken) return;
-  lastSpoken = text;
   // A game's first prompt waits for the intro card (and its line) to finish; every other prompt is
   // read the moment it's on screen (a fixed 900 ms wait made the voice trail the text).
   const wait = Math.max(0, introUntil - Date.now());
   // The intro gives us four seconds of public, already-visible text to synthesize in the background.
   // prepare() never plays or interrupts the intro line; say() still owns the actual start time.
-  if (wait) { void window.Rumpus.host.prepare(text); setTimeout(() => window.Rumpus.host.say(text), wait); }
-  else window.Rumpus.host.say(text);
+  const phase = state.phase;
+  const speak = () => { lastSpoken = text; window.Rumpus.host.say(text); };
+  // (Everyone was done before the card went away: the next screen has its own line.)
+  if (wait) { void window.Rumpus.host.prepare(text); setTimeout(() => { if (state.phase === phase) speak(); }, wait); }
+  else speak();
 }
 /** When the current intro card goes away (showIntro). */
 let introUntil = 0;
@@ -427,6 +430,7 @@ document.addEventListener('click', (e) => {
     const target = moreOpen ? document.querySelector('.settings-more input, .settings-more select') : document.querySelector('.more-btn');
     if (target) /** @type {HTMLElement} */ (target).focus();
   }
+  if (act.dataset.act === 'lan-help') { moreOpen = false; render(); document.dispatchEvent(new CustomEvent('cf:lan-help')); } // web/host-entry.js
   if (act.dataset.act === 'bots') socket.emit('host:addBots', { count: +act.dataset.n, speed: +(act.dataset.speed || 1) });
   if (act.dataset.act === 'nobots') socket.emit('host:removeBots');
   if (act.dataset.act === 'end') void askTv('End this game and go back to the menu?', 'End game').then((yes) => { if (yes) socket.emit('host:endGame'); });
@@ -445,6 +449,7 @@ document.addEventListener('change', (e) => {
   else if (t.id === 'game-timer') socket.emit('host:settings', { game: t.dataset.game, timerScale: t.value === '' ? null : +t.value });
   else if (t.id === 'set-timer') socket.emit('host:settings', { timerScale: +t.value });
   else if (t.id === 'set-spicy') socket.emit('host:settings', { spicy: t.checked });
+  else if (t.id === 'set-tutorial') socket.emit('host:settings', { tutorial: t.checked });
   else if (t.id === 'set-teams') socket.emit('host:settings', { teams: t.checked });
   else if (t.id === 'set-lang') socket.emit('host:settings', { lang: t.value });
   else if (t.id === 'set-narrator') window.Rumpus.host.setEnabled(t.checked);
@@ -458,6 +463,7 @@ document.addEventListener('change', (e) => {
   const NOTES = {
     'set-rounds': () => `🔁 Rounds: ${optText()}`, 'set-timer': () => `⏱ Timers: ${optText()}`,
     'game-rounds': () => `🔁 ${gameName(t.dataset.game)}: ${optText()}`, 'game-timer': () => `⏱ ${gameName(t.dataset.game)}: ${optText()}`,
+    'set-tutorial': () => `🎓 Cottage Olympics how-to slides ${on(t.checked)}`,
     'set-spicy': () => `🌶 18+ prompts ${on(t.checked)}`, 'set-teams': () => (t.checked ? '👥 Teams on — phones pick red or blue' : '👥 Teams off'),
     'set-lang': () => `🌐 ${optText()}`, 'set-narrator': () => `🗣 Narrator ${on(t.checked)}`,
     'set-cb': () => `👁 Colour-blind colours ${on(t.checked)}`, 'set-calm': () => `🕊 Calm ${on(t.checked)}`,
@@ -623,10 +629,11 @@ function gameOptsHtml(gm) {
   let html = '';
   const r = play.rounds;
   if (r) {
+    const many = (/** @type {number} */ n) => `${n} ${n === 1 ? r.unit.replace(/s$/, '') : r.unit}`;
     // "Default" is what it plays without a choice here: ⚙ Settings' rounds (within this game's range) or its own.
-    const all = st.rounds ? Math.max(1, Math.min(r.opts[r.opts.length - 1], st.rounds)) : r.def;
+    const all = st.rounds && !r.own ? Math.max(1, Math.min(r.opts[r.opts.length - 1], st.rounds)) : r.def;
     html += `<label class="detail-opt">🔁 <select id="game-rounds" data-game="${esc(gm.id)}" aria-label="${esc(r.unit)} for this game">
-      ${o('', mine.rounds || '', `${all} ${r.unit}${st.rounds ? ' (⚙)' : ''}`)}${r.opts.filter((/** @type {number} */ n) => n !== all || mine.rounds === n).map((/** @type {number} */ n) => o(n, mine.rounds || '', `${n} ${r.unit}`)).join('')}</select></label>`;
+      ${o('', mine.rounds || '', `${many(all)}${st.rounds && !r.own ? ' (⚙)' : ''}`)}${r.opts.filter((/** @type {number} */ n) => n !== all || mine.rounds === n).map((/** @type {number} */ n) => o(n, mine.rounds || '', many(n))).join('')}</select></label>`;
   }
   if (play.timed) {
     const all = TIMER_NAMES[String(st.timerScale || 1)] || 'Normal';
@@ -894,6 +901,7 @@ function gamePicker(/** @type {any} */ label) {
               ${opt(1.5, st.timerScale, 'Relaxed')}${opt(2, st.timerScale, 'Extra slow')}</select></label>
             <label class="toggle ${st.spicy !== false ? 'spicy-on' : ''}"><input type="checkbox" id="set-spicy" ${st.spicy !== false ? 'checked' : ''}> 🌶 18+ prompts</label>
             <label class="toggle ${st.teams ? 'teams-on' : ''}"><input type="checkbox" id="set-teams" ${st.teams ? 'checked' : ''}> 👥 Teams (red vs blue)</label>
+            <label class="toggle"><input type="checkbox" id="set-tutorial" ${st.tutorial !== false ? 'checked' : ''}> 🎓 Olympics how-to slides</label>
           </div>
           <div class="more-group"><h3>Sound &amp; screen</h3>
             <label class="more-select">🎵 Music <input type="range" data-vol="music" min="0" max="100" value="${Math.round(vols.music * 100)}"></label>
@@ -910,6 +918,7 @@ function gamePicker(/** @type {any} */ label) {
           </div>
           <div class="more-group more-links"><h3>This cottage</h3>
             <a class="hl-link" href="/admin" target="_blank">⚙ House rules</a>
+            ${/** @type {any} */ (window).CABIN ? '<button class="link-btn" data-act="lan-help">📶 Help phones find the TV</button>' : ''}
             <button class="link-btn" data-act="newroom">🔄 Fresh room (everyone rejoins)</button>
           </div>
           <button class="more-close" data-act="more">✓ Done</button>
@@ -1194,11 +1203,14 @@ function render() {
       gameStats = { gameId: g.gameId, start: snapshotScores(), snaps: [] };
       leaderId = null;
       // Storm Watch is its own mode: a storm rolls in before the title card.
-      if (g.gameId === 'storm') { window.Rumpus.stormTransition(); setTimeout(() => showIntro(g.gameId), 3400); } else showIntro(g.gameId);
+      if (g.gameId === 'storm') { window.Rumpus.stormTransition(); introUntil = Date.now() + 7400; setTimeout(() => showIntro(g.gameId), 3400); } else showIntro(g.gameId);
       // Loon Call's tune-up clicks start right after the title card: no jingle or narrator over them
       // (never talk over a rhythm game).
       if (g.gameId === 'looncall') music.play(cueFor(state));
       else { music.play('intro', { then: cueFor(state) }); narrateIntro(g.gameId); }
+      // The first screen is often a question already (Fish Tales, Closest Cast…): read it once the card is gone.
+      const own = window.Rumpus.games[g.gameId];
+      narratePrompt(g, own && own.narrate ? own.narrate(state) : null);
     } else if (phase === 'gameover') {
       sfx.win(); fx.confetti(240);
       const champ = (g.standings || [])[0];
@@ -1217,7 +1229,7 @@ function render() {
       setTimeout(() => {
         music.setIntensity(g.multiplier === 2 ? 2 : 1);
         music.play(cueFor(st));
-        narratePrompt(g);
+        if (!line) narratePrompt(g); // a game's own line (below) already says the prompt: one voice per screen
         if (isRevealPhase(phase)) {
           window.Rumpus.host.cheer();
           if (['cg-reveal', 'mr-reveal', 'ml-reveal'].includes(phase)) sfx.drumroll();

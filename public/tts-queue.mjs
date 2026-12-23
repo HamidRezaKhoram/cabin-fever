@@ -5,8 +5,9 @@
 /**
  * @template {{ id: number, background?: boolean }} Job
  * @param {(job: Job, isCurrent: () => boolean) => Promise<void>} run
+ * @param {(job: Job) => void} [onDrop] a job gave way to a newer one and will never finish (not called for cancel())
  */
-export function createNewestWins(run) {
+export function createNewestWins(run, onDrop = () => {}) {
   /** @type {{ job: Job, valid: boolean } | null} */
   let active = null;
   /** @type {{ job: Job, valid: boolean } | null} */
@@ -46,14 +47,22 @@ export function createNewestWins(run) {
       return;
     }
     const entry = { job, valid: true };
-    const foregroundActive = active && !active.job.background;
-    if (job.background && foregroundActive) {
+    // (Also when the speech is still waiting its turn behind a stale job: preparation used to replace it,
+    // and that line was never said.)
+    const speechFirst = (active && active.valid && !active.job.background) || (pending && !pending.job.background);
+    if (job.background && speechFirst) {
       // Speech keeps the model. A newer foreground pending job is never replaced by preparation.
-      if (!pending || pending.job.background) pending = entry;
+      if (!pending || pending.job.background) {
+        const old = pending;
+        pending = entry;
+        if (old) onDrop(old.job);
+      } else onDrop(job);
     } else {
+      const dropped = [active, pending].filter((e) => e !== null && e.valid);
       if (active) active.valid = false; // stale active output is discarded after its inference returns
       if (pending) pending.valid = false;
       pending = entry;
+      for (const e of dropped) if (e) onDrop(e.job);
     }
     start();
   }

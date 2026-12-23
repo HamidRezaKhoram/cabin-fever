@@ -12,3 +12,6 @@ coverage/
 dist/
 vendor/kokoro/
 test/lab/out/
+
+# Claude Code agents' working copies
+.claude/worktrees/

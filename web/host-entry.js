@@ -95,6 +95,7 @@ function listen(code, attempt = 0) {
   if (stopListening) stopListening();
   stopListening = transport.listen(code, (wire, path) => {
     const s = new Sock('phone-' + (++peerSeq));
+    if (lanAsking) closeLan(); // a phone got in: the TV can be reached after all
     guardPeer(s); // a phone's messages: no TV commands, no fake link events (web/net.js)
     core().connection(/** @type {any} */ (s));
     s.attach(wire);
@@ -220,27 +221,39 @@ let lanShown = false;
 if (IS_TV) void showLanAddress(false).then((ok) => { lanShown = ok; });
 /** @type {HTMLElement | null} */
 let lanBox = null;
-document.addEventListener('cf:phone-stuck', () => {
-  if (lanShown || lanBox || secondTab) return;
-  lanBox = document.createElement('div');
-  lanBox.className = 'lan-help retro-box';
-  lanBox.setAttribute('role', 'alert');
-  lanBox.innerHTML = `<p><b>A phone can't reach the TV.</b> Android phones often can't see this computer on the Wi-Fi.</p>
+/** The box was answered ("Not now", or the browser refused): it doesn't come back by itself. */
+let lanAnswered = false;
+/** The box still waits for an answer (not showing how it went). */
+let lanAsking = false;
+function closeLan() { if (lanBox) lanBox.remove(); lanBox = null; lanAsking = false; }
+/** @param {boolean} asked opened from ⚙ Settings (not by a phone that failed) */
+function offerLan(asked) {
+  if (lanBox) return;
+  const box = lanBox = document.createElement('div');
+  lanAsking = true;
+  box.className = 'lan-help retro-box';
+  box.setAttribute('role', 'alert');
+  box.innerHTML = `<p><b>${asked ? 'Can\'t get a phone in?' : 'A phone can\'t reach the TV.'}</b> Android phones often can't see this computer on the Wi-Fi.</p>
     <p>Press the button, then <b>Allow</b>: the browser then shows phones where the TV is. (The microphone is never used — it is switched off straight away.)</p>
     <p><button type="button" data-lan="allow">📶 Help phones find the TV</button> <button type="button" data-lan="close">Not now</button></p>`;
-  document.body.appendChild(lanBox);
-  lanBox.addEventListener('click', (e) => {
+  document.body.appendChild(box);
+  box.addEventListener('click', (e) => {
     const b = /** @type {HTMLElement | null} */ (e.target instanceof Element ? e.target.closest('[data-lan]') : null);
-    if (!b || !lanBox) return;
-    if (b.dataset.lan === 'allow') {
-      void showLanAddress(true).then((ok) => {
-        lanShown = ok;
-        if (lanBox) lanBox.innerHTML = ok ? '<p>✓ Done — ask the phone to tap <b>Join</b> again.</p>' : '<p>The browser said no. Phones on the same Wi-Fi as the TV may still fail: try the Docker version, or another Wi-Fi.</p>';
-        setTimeout(() => { if (lanBox) lanBox.remove(); lanBox = null; }, 6000);
-      });
-    } else { lanBox.remove(); lanBox = null; }
+    if (!b || lanBox !== box) return;
+    lanAnswered = true;
+    if (b.dataset.lan !== 'allow') { closeLan(); return; }
+    lanAsking = false; // a phone getting in meanwhile must not take the answer away
+    void showLanAddress(true).then((ok) => {
+      lanShown = ok;
+      box.innerHTML = ok ? '<p>✓ Done — ask the phone to tap <b>Join</b> again.</p>' : '<p>The browser said no. Phones on the same Wi-Fi as the TV may still fail: try the Docker version, or another Wi-Fi.</p>';
+      setTimeout(() => { if (lanBox === box) closeLan(); }, 6000);
+    });
   });
-});
+  const first = /** @type {HTMLElement | null} */ (asked ? box.querySelector('[data-lan="allow"]') : null);
+  if (first) first.focus(); // the remote carries on from here
+}
+document.addEventListener('cf:phone-stuck', () => { if (!lanShown && !lanAnswered && !secondTab) offerLan(false); });
+document.addEventListener('cf:lan-help', () => offerLan(true));
 // Leaving the page: save the room as it is now, and free its name at the broker for the reload.
 addEventListener('pagehide', () => {
   if (ready && !secondTab) { try { core().flushRooms(); } catch (e) { /* not booted */ } }

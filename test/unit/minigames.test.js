@@ -268,3 +268,47 @@ test('Angle Match maths: the angle between two arms is 0–180° whichever way r
   assert.strictEqual(M.between(0, 270), 90);
   assert.strictEqual(M.between(90, -90), 180);
 });
+
+test('how-to slides: on by default, three slides\' time (after the title card for the first event), ▶ Next skips them, off = the short intro', async () => {
+  const { h, ps } = await room(2, { tutorial: true });
+  h.emit('host:startGame', { gameId: 'minigames' });
+  const st = await h.phase('mg-intro');
+  const { how, endsAt } = st.gameState;
+  assert.ok(how && how.ms === 80, 'the TV knows when the slides start and how long each stays');
+  assert.ok(Math.abs(endsAt - (how.at + 3 * how.ms)) <= 30, 'the event starts right after the last slide');
+  assert.strictEqual((await until(() => ps[0].state.phase === 'mg-intro' && ps[0].state, 'phone')).gameState.how, undefined, 'phones show the rule, not the slides');
+  assert.deepStrictEqual(st.pace.allowed, ['ready']);
+
+  const off = await room(2, { tutorial: false });
+  assert.strictEqual(off.h.state.settings.tutorial, false);
+  off.h.emit('host:startGame', { gameId: 'minigames' });
+  assert.strictEqual((await off.h.phase('mg-intro')).gameState.how, null);
+});
+
+test('how-to slides: every event has three, each with a short caption in both languages and a drawing that moves without errors', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  /** @type {((f: number) => void)[]} */ const ticks = [];
+  let rects = 0;
+  const ctx = new Proxy({}, { get: (_t, k) => (k === 'fillRect' || k === 'fillText' ? (/** @type {any[]} */ ...a) => { rects++; const n = k === 'fillText' ? a.slice(1) : a; assert.ok(n.every(Number.isFinite), `${String(k)}(${a})`); } : () => {}), set: () => true });
+  const cap = { textContent: '' };
+  let now = 0;
+  const cv = { nodeName: 'CANVAS', dataset: { mini: '', at: '1000', ms: '2800' }, getContext: () => ctx, parentElement: { querySelector: () => cap } };
+  const window = { Rumpus: /** @type {any} */ ({ clock: { add: (/** @type {any} */ f) => ticks.push(f) }, time: { now: () => now }, i18n: { lang: () => 'en' } }) };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/mg-howto.js'), 'utf8'), { window, document: { getElementsByClassName: () => [cv] } });
+  const { SLIDES, slideAt } = window.Rumpus.mgHowto;
+  assert.deepStrictEqual(Object.keys(SLIDES).sort(), Object.keys(require('../../games/minigames').MINIS).sort());
+  assert.deepStrictEqual([-500, 0, 2799, 2800, 5600, 99999].map((ms) => slideAt(ms, 2800)), [0, 0, 0, 1, 2, 2]);
+  for (const [mini, slides] of Object.entries(SLIDES)) {
+    assert.strictEqual(slides.length, 3, mini);
+    cv.dataset.mini = mini;
+    for (let i = 0; i < 3; i++) {
+      for (const lang of [0, 1]) assert.ok(slides[i][lang].length > 5 && slides[i][lang].length <= 60, `${mini}: "${slides[i][lang]}" is ${slides[i][lang].length} long`);
+      rects = 0;
+      for (let t = 0; t < 2800; t += 100) { now = 1000 + i * 2800 + t; ticks[0](0); }
+      assert.ok(rects > 100, `${mini} ${i + 1} draws`);
+      assert.strictEqual(cap.textContent, `${i + 1}. ${slides[i][0]}`);
+    }
+  }
+});

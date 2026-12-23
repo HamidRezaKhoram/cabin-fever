@@ -297,7 +297,9 @@ const allPages = t.pages;
     assert.ok(loon.realtime && !loon.timer && loon.rounds.every((r) => /song/.test(r)) && loon.rounds.length <= 3, `rhythm game: songs, no answer timer (${JSON.stringify(loon)})`);
     await tv.focus('.game-pick[data-game-id="telephone"]');
     await tv.waitForFunction(() => /Bottle/.test((document.getElementById('game-detail') || { textContent: '' }).textContent || ''));
-    assert.ok(!(await ctl()).rounds.length, 'Message in a Bottle sizes itself (one step per player)');
+    assert.deepStrictEqual((await ctl()).rounds, ['1 round', '2 rounds', '3 rounds'], 'Message in a Bottle: whole trips');
+    const lengths = await tv.evaluate(() => new Function('return gameList()')().map((/** @type {any} */ g) => [g.id, g.play.rounds ? g.play.rounds.opts.length : 0]));
+    assert.deepStrictEqual(lengths.filter((/** @type {any} */ [, n]) => n < 3), [], 'every game offers a length');
     await tv.evaluate(() => new Function('return socket')().emit('host:settings', { game: 'trivia', rounds: null }));
   });
 
@@ -1162,6 +1164,52 @@ const allPages = t.pages;
     await tv.waitForSelector('.game-pick');
   });
 
+  await check('a game whose first screen is a question: Rocco reads it once the title card is gone', async () => {
+    await tv.evaluate(() => { const w = /** @type {any} */ (window); const h = w.Rumpus.host; w.said = []; w.realSay = h.say; h.say = (/** @type {string} */ t) => { w.said.push(t); w.realSay(t); }; });
+    await tv.click('[data-game-id="closest"]');
+    await tv.waitForFunction(() => { const q = document.querySelector('#phase-view h1.prompt'); const said = /** @type {any} */ (window).said; return q && said.length >= 2 && said[1] === new Function('return state')().gameState.question; }, null, { timeout: 9000 })
+      .catch(async () => { throw new Error(`said: ${JSON.stringify(await tv.evaluate(() => /** @type {any} */ (window).said))}`); });
+    assert.match(await tv.evaluate(() => /** @type {any} */ (window).said[0]), /^Closest Cast!/);
+    await tv.evaluate(() => { const w = /** @type {any} */ (window); w.Rumpus.host.say = w.realSay; });
+    await endGame();
+    await tv.waitForSelector('.game-pick');
+  });
+
+  await check('Cottage Olympics how-to slides: three moving pictures with captions on the TV, big and on one screen; ⚙ Settings turns them off', async () => {
+    const toggle = async (/** @type {boolean} */ on) => {
+      await tv.click('.more-btn');
+      await tv.waitForSelector('.settings-more:not([hidden])');
+      if (await tv.isChecked('#set-tutorial') !== on) await tv.click('#set-tutorial');
+      await tv.waitForFunction((v) => (new Function('return state')().settings.tutorial !== false) === v, on);
+      const fits = await tv.$eval('.settings-more', (el) => el.scrollHeight - el.clientHeight);
+      assert.ok(fits <= 1, `⚙ Settings fits its box (${fits}px over)`);
+      await tv.click('.more-close:visible');
+    };
+    await toggle(true);
+    await tv.click('[data-game-id="minigames"]');
+    await tv.waitForSelector('.mg-how-pic');
+    const look = () => tv.evaluate(() => {
+      const c = /** @type {HTMLCanvasElement} */ (document.querySelector('.mg-how-pic')), cap = /** @type {HTMLElement} */ (document.querySelector('.mg-how-cap')), st = /** @type {HTMLElement} */ (document.getElementById('stage'));
+      return { cap: (cap.textContent || '').slice(0, 2), px: parseFloat(getComputedStyle(cap).fontSize) * (cap.getBoundingClientRect().height / cap.offsetHeight), h: c.getBoundingClientRect().height / innerHeight, over: st.scrollHeight - st.clientHeight };
+    });
+    await tv.waitForSelector('.intro-card', { state: 'detached', timeout: 8000 });
+    for (const n of ['1.', '2.', '3.']) {
+      await tv.waitForFunction((x) => { const e = document.querySelector('.mg-how-cap'); return e && (e.textContent || '').startsWith(x); }, n, { timeout: 8000 });
+      const l = await look();
+      assert.ok(l.px >= 27.5 && l.h > 0.3 && l.over <= 1, `slide ${n} ${JSON.stringify(l)}`);
+      await shot(tv, `32-howto-${n[0]}`);
+    }
+    await endGame();
+    await tv.waitForSelector('.game-pick');
+    await toggle(false);
+    await tv.click('[data-game-id="minigames"]');
+    await tv.waitForSelector('.mg-rule');
+    assert.strictEqual(await tv.locator('.mg-how').count(), 0);
+    await endGame();
+    await tv.waitForSelector('.game-pick');
+    await toggle(true);
+  });
+
   await check('the shelf: one colour per cartridge, a verb, stickers, kind-of-game tabs and 🎲 Surprise us', async () => {
     await tv.waitForSelector('.shelf .game-pick');
     const looks = await tv.$$eval('.shelf .game-pick', (els) => els.map((e) => {
@@ -1305,8 +1353,11 @@ const allPages = t.pages;
           const over = await snapTv.evaluate(() => {
             const st = /** @type {HTMLElement} */ (document.getElementById('stage'));
             const pv = /** @type {HTMLElement} */ (document.getElementById('phase-view'));
-            return { over: st.scrollHeight - st.clientHeight, page: document.documentElement.scrollHeight - innerHeight, zoom: Number(pv.style.getPropertyValue('--shrink') || 1) };
+            return { over: st.scrollHeight - st.clientHeight, page: document.documentElement.scrollHeight - innerHeight, zoom: Number(pv.style.getPropertyValue('--shrink') || 1),
+              // Labels under a picture ("0 m … 100 m") must beat the zoom (28 px on screen): the nightly lab found 21 px.
+              ends: [...document.querySelectorAll('.mg-ends.tv span')].map((e) => { const h = /** @type {HTMLElement} */ (e); return parseFloat(getComputedStyle(h).fontSize) * (h.getBoundingClientRect().height / (h.offsetHeight || 1)); }) };
           });
+          if (over.ends.some((px) => px < 27.5)) failures.push(`${f} host ${sn.state.phase}: picture labels at ${Math.min(...over.ends).toFixed(1)}px (zoom ${over.zoom})`);
           if (over.over > 2 || over.page > 2) failures.push(`${f} host ${sn.state.phase}: TV screen overflows (${over.over}px stage, ${over.page}px page)`);
           // Shrinking to fit is a safety net, not a layout: below 60% it's too small to read from the couch.
           if (over.zoom < 0.6) failures.push(`${f} host ${sn.state.phase}: had to shrink to ${Math.round(over.zoom * 100)}% to fit — too much on one screen`);

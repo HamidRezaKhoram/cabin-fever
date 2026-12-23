@@ -5,7 +5,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { chunker, peerTransport, guardPeer, Sock, CHUNK } = require('../../web/net');
+const { chunker, peerTransport, stuckWatch, guardPeer, Sock, CHUNK } = require('../../web/net');
 
 const PEERJS_JSON_LIMIT = 16300; // PeerJS 1.5.4 util.chunkedMTU
 
@@ -150,4 +150,66 @@ test('a phone can\'t send the TV its commands or fake link events (anyone online
   // The TV's own code can still fire them (its link really dropping).
   s.fire('disconnect');
   assert.deepStrictEqual(heard, ['player:submit', 'disconnect']);
+});
+
+// ---- "A phone can't reach the TV" (cf:phone-stuck): only while no phone has ever got in
+/** A TV listening through the fake PeerJS on a fake clock; knock() is a phone the broker introduces.
+ * Like PeerJS 1.5.4, a connection that never opened says nothing when it is given up.
+ * @param {import('node:test').TestContext} t */
+function stuckTv(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  FakePeer.byId.clear(); FakePeer.all.length = 0;
+  let stuck = 0;
+  /** @type {Map<string, string>} */ const kept = new Map();
+  global.window = /** @type {any} */ ({ Peer: FakePeer });
+  global.document = /** @type {any} */ ({ dispatchEvent: (/** @type {Event} */ e) => { if (e.type === 'cf:phone-stuck') stuck++; } });
+  global.sessionStorage = /** @type {any} */ ({ getItem: (/** @type {string} */ k) => kept.get(k) ?? null, setItem: (/** @type {string} */ k, /** @type {string} */ v) => { kept.set(k, v); } });
+  /** @type {any[]} */ const wires = [];
+  const open = () => { peerTransport().listen('ABCD', (w) => wires.push(w), () => {}); return /** @type {FakePeer} */ (FakePeer.all.at(-1)); };
+  let tv = open();
+  t.after(() => { wires.forEach((w) => w.close()); delete global.window; delete global.document; delete global.sessionStorage; });
+  return {
+    knock: () => { const c = new FakeConn(); tv.emit('connection', c); return { open: () => { c.open = true; c.emit('open'); }, close: () => c.close() }; },
+    reload: () => { tv = open(); },
+    wait: (/** @type {number} */ ms) => t.mock.timers.tick(ms),
+    stuck: () => stuck,
+  };
+}
+
+test('a phone that knocks and never gets a link is reported stuck, each time it tries', (t) => {
+  const tv = stuckTv(t);
+  tv.knock(); tv.wait(7000);
+  assert.equal(tv.stuck(), 0, 'not yet: it may still connect');
+  tv.wait(1500);
+  assert.equal(tv.stuck(), 1);
+  tv.knock(); tv.wait(8500);
+  assert.equal(tv.stuck(), 2);
+});
+
+test('an abandoned attempt (reload, sleep, retry) is not "stuck" once the phone got in on the next one', (t) => {
+  const tv = stuckTv(t);
+  tv.knock(); tv.wait(3000);
+  tv.knock().open(); tv.wait(60000);
+  assert.equal(tv.stuck(), 0);
+});
+
+test('phones that already played: a failed reconnect never reports a stuck phone, not even with every link down or after a TV reload', (t) => {
+  const tv = stuckTv(t);
+  const c = tv.knock(); c.open(); tv.wait(1000);
+  tv.knock(); tv.wait(20000);
+  assert.equal(tv.stuck(), 0, 'while connected');
+  c.close(); tv.knock(); tv.wait(20000);
+  assert.equal(tv.stuck(), 0, 'everyone asleep, one phone fails to come back');
+  tv.reload(); tv.knock(); tv.wait(20000);
+  assert.equal(tv.stuck(), 0, 'after a TV reload');
+});
+
+test('without storage (blocked) the stuck check still works', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let n = 0;
+  const w = stuckWatch(() => { n++; });
+  w.knock(); t.mock.timers.tick(9000);
+  assert.equal(n, 1);
+  w.knock(); w.linked(); w.knock(); t.mock.timers.tick(9000);
+  assert.equal(n, 1);
 });

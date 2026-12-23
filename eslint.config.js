@@ -27,7 +27,7 @@ const COMMON = {
 };
 
 module.exports = [
-  { ignores: ['node_modules/**', 'test/ui/.shots/**', 'test/.music-fixture/**', 'public/socket.io/**', 'content-src/**', 'dist/**', 'vendor/**', 'tts/**'] },
+  { ignores: ['.claude/**', 'node_modules/**', 'test/ui/.shots/**', 'test/.music-fixture/**', 'public/socket.io/**', 'content-src/**', 'dist/**', 'vendor/**', 'tts/**'] },
   js.configs.recommended,
   // Type-aware: server + games (+ the bot CLI) through tsconfig.json.
   {

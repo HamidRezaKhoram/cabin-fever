@@ -313,6 +313,39 @@ function iceServers() {
 
 /** A phone knocking this long without a link is stuck (the phone itself gives up at 10 s). */
 const STUCK_MS = 8000;
+/** This TV tab has had a phone linked (kept over a reload). */
+const LINKED_KEY = 'cf.linked';
+
+/**
+ * Notices phones that can't reach the TV: the broker introduced them but no direct link opened — almost
+ * always Android phones that can't look up the TV's hidden (".local") address (host-entry.js offers help).
+ * Once any phone has got in, the TV can be reached: later failures are phones that slept, reloaded or
+ * lost the Wi-Fi mid-attempt, so nothing is reported any more (help stays in ⚙ Settings). An attempt that
+ * was given up can't be told apart any other way: PeerJS fires no 'close' for a link that never opened.
+ * @param {() => void} onStuck */
+function stuckWatch(onStuck) {
+  let reached = false;
+  try { reached = sessionStorage.getItem(LINKED_KEY) === '1'; } catch (e) { /* storage blocked */ }
+  /** @type {Set<ReturnType<typeof setTimeout>>} */
+  const waiting = new Set();
+  return {
+    /** A phone asked for a link. */
+    knock() {
+      if (reached) return;
+      const t = setTimeout(() => { waiting.delete(t); onStuck(); }, STUCK_MS);
+      waiting.add(t);
+    },
+    /** A phone's link opened. */
+    linked() {
+      waiting.forEach((t) => clearTimeout(t));
+      waiting.clear();
+      if (reached) return;
+      reached = true;
+      try { sessionStorage.setItem(LINKED_KEY, '1'); } catch (e) { /* storage blocked */ }
+    },
+  };
+}
+const sayStuck = () => { document.dispatchEvent(new CustomEvent('cf:phone-stuck')); };
 
 /**
  * Chrome hides this computer's Wi-Fi address in WebRTC behind a random "<id>.local" name, which other
@@ -361,13 +394,11 @@ function peerTransport() {
   const pending = new Set();
   return {
     listen(code, onConn, onError) {
+      const phones = stuckWatch(sayStuck);
       const peer = new PeerCtor(PREFIX + code, { config: { iceServers: iceServers() } });
       peer.on('connection', (/** @type {any} */ conn) => {
-        // A phone the broker introduced but that never got a direct link: almost always an Android
-        // phone that can't look up the TV's hidden (".local") address — the TV says so (host-entry.js).
-        const stuck = setTimeout(() => document.dispatchEvent(new CustomEvent('cf:phone-stuck')), STUCK_MS);
-        conn.on('open', () => { clearTimeout(stuck); onConn(heartbeat(wrap(conn), { revive: true }), () => linkType(conn.peerConnection)); });
-        conn.on('close', () => clearTimeout(stuck));
+        phones.knock();
+        conn.on('open', () => { phones.linked(); onConn(heartbeat(wrap(conn), { revive: true }), () => linkType(conn.peerConnection)); });
       });
       peer.on('error', (/** @type {any} */ e) => onError(String(e && e.type || e)));
       // Broker blip: stay reachable — but back off. Offline, every reconnect fails at once and
@@ -516,6 +547,7 @@ function rtcLocalTransport() {
   });
   return {
     listen(code, onConn) {
+      const phones = stuckWatch(sayStuck);
       const bc = new BroadcastChannel(PREFIX + 'rtc-' + code);
       /** @type {Map<string, RTCPeerConnection>} */ const pcs = new Map();
       bc.onmessage = async (e) => {
@@ -524,12 +556,11 @@ function rtcLocalTransport() {
         if (kind === 'offer') {
           const pc = new RTCPeerConnection();
           pcs.set(from, pc);
-          // Same as PeerJS above: a phone that knocked but never got a link is stuck.
-          const stuck = setTimeout(() => document.dispatchEvent(new CustomEvent('cf:phone-stuck')), STUCK_MS);
+          phones.knock();
           pc.ondatachannel = (ev) => {
             if (ev.channel.label !== 'main') return;
             const ch = ev.channel;
-            ch.onopen = () => { clearTimeout(stuck); onConn(heartbeat(wrap(ch, pc), { revive: true }), () => linkType(pc)); };
+            ch.onopen = () => { phones.linked(); onConn(heartbeat(wrap(ch, pc), { revive: true }), () => linkType(pc)); };
           };
           await pc.setRemoteDescription(data);
           await pc.setLocalDescription(await pc.createAnswer());
@@ -586,4 +617,4 @@ function guardPeer(s) {
   return s;
 }
 
-module.exports = { Sock, pairWires, pickTransport, heartbeat, fastChannel, chunker, peerTransport, guardPeer, CHUNK, iceServers, showLanAddress, PREFIX, BEAT_MS, DEAD_MS, REVIVE_MS };
+module.exports = { Sock, pairWires, pickTransport, heartbeat, fastChannel, chunker, peerTransport, stuckWatch, guardPeer, CHUNK, iceServers, showLanAddress, PREFIX, BEAT_MS, DEAD_MS, REVIVE_MS };

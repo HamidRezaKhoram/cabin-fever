@@ -11,6 +11,8 @@ interface RoomSettings {
   spicy: boolean;
   /** Red vs Blue team mode. */
   teams: boolean;
+  /** Cottage Olympics: how-to slides before each event (absent = on). */
+  tutorial?: boolean;
   /** UI + content language (French pack for prompt games). */
   lang?: 'en' | 'fr';
   /** A game's own rounds / timer, overriding the room-wide ones for that game (games/play-options.js). */
@@ -170,6 +172,8 @@ interface RumpusNS {
   fitAll(root: Element): void;
   register(id: string, impl: { host(s: any): string; player(s: any): string; bind?(root: HTMLElement, api: any): void; narrate?(s: any): string | null; moment?(s: any): { shakeAt?: number, confettiAt?: number } | null }): void;
   games: Record<string, any>;
+  /** Cottage Olympics' how-to slides on the TV (public/mg-howto.js; absent on phones). */
+  mgHowto?: { SLIDES: Record<string, [string, string, (t: number) => void][]>; html(gs: any): string; slideAt(ms: number, each: number): number };
   /** The Deep End's answer judge on the TV (public/judge.js; absent on phones). */
   judge?: { warm(): void; ask(q: string, texts: string[]): Promise<(number | null)[] | null>; info: { state: string; ms: number; error: string } };
   /** The remaining modules (sprites, music, fx, debug, …) are attached at runtime. */

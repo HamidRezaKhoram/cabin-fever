@@ -134,7 +134,7 @@ function restoreRooms() {
     /** @type {Room} */
     const room = {
       code: s.code, hostToken: s.hostToken, hostSocket: null, players: new Map(), game: null, closed: false,
-      settings: { rounds: null, timerScale: 1, spicy: true, teams: false, lang: 'en', ...(s.settings || {}), perGame: s.settings && s.settings.perGame && typeof s.settings.perGame === 'object' ? s.settings.perGame : {} },
+      settings: { rounds: null, timerScale: 1, spicy: true, teams: false, tutorial: true, lang: 'en', ...(s.settings || {}), perGame: s.settings && s.settings.perGame && typeof s.settings.perGame === 'object' ? s.settings.perGame : {} },
       pace: { key: null, ready: new Set(), hurry: new Set(), skipq: new Set(), wrap: new Set() },
       highlights: Array.isArray(s.highlights) ? s.highlights : [],
       interrupted: typeof s.interrupted === 'string' ? s.interrupted : null,
@@ -802,7 +802,7 @@ function connection(socket) {
       players: new Map(),
       game: null,
       closed: false,
-      settings: { rounds: null, timerScale: 1, spicy: process.env.RUMPUS_SPICY_DEFAULT !== 'false', teams: false, lang: process.env.RUMPUS_LANG === 'fr' ? 'fr' : 'en', perGame: {} },
+      settings: { rounds: null, timerScale: 1, spicy: process.env.RUMPUS_SPICY_DEFAULT !== 'false', teams: false, tutorial: true, lang: process.env.RUMPUS_LANG === 'fr' ? 'fr' : 'en', perGame: {} },
       pace: { key: null, ready: new Set(), hurry: new Set(), skipq: new Set(), wrap: new Set() },
     };
     rooms.set(code, room);
@@ -853,6 +853,7 @@ function connection(socket) {
     const scale = Number(msg.timerScale);
     if (TIMER_SCALES.includes(scale)) room.settings.timerScale = scale;
     if (typeof msg.spicy === 'boolean') room.settings.spicy = msg.spicy;
+    if (typeof msg.tutorial === 'boolean') room.settings.tutorial = msg.tutorial;
     if (msg.lang === 'en' || msg.lang === 'fr') room.settings.lang = msg.lang;
     if (typeof msg.teams === 'boolean' && msg.teams !== room.settings.teams) {
       const ph = roomPhase(room);
