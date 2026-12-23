@@ -191,6 +191,12 @@ testing tools: `docs/design/testing-and-bots.md`. The short version:
   each category's centre (`public/judge-centroids.json`, `tools/judge-centroids.js` — rerun after chart changes).
   The game asks via its host view (`askJudge`), the TV answers `host:judge` → `game.onJudge`. Optional: no model =
   the room votes on everything. Accepted off-chart answers dive by word rarity (`games/rarity.js`, wordfreq).
+- **Written answers look the same everywhere** (`public/answer-text.js`, shared by server and phone): lower case,
+  letters (accents kept), numbers and single spaces. Games take them through `answerText()` (`games/base.js`), the
+  phone's box is `data-answer` (`textForm`), and real answers shown beside them (Fish Tales' truth, The Deep End's
+  chart, Odd Duck Out's words) go through the same `normalize`. Not for nicknames, Cottage Crush notes, prompts
+  or numbers (`cleanText` stays for those). A truth whose punctuation matters (3.5, $5, 8-12) must be written in
+  words: `FIB_IN_WORDS` in build-content.py; `keepsMeaning()` + `test/unit/answer-text.test.js` enforce it.
 - **Feel**: `Rumpus.haptic(ms | pattern)` on every tap (Android vibrate, iPhone switch-tick). Phones
   can't pinch/double-tap zoom or select text; the status line under the header always says what's
   happening; timers use server time (`Rumpus.time.now()`), never `Date.now()`.
@@ -275,6 +281,10 @@ testing tools: `docs/design/testing-and-bots.md`. The short version:
   opens one panel with Character / Animal.
 - Every image load refits the TV (debounced 50 ms), except an avatar whose box is the size recorded at the last fit (host.js `loadingBoxes`): an unloaded `<img alt="">` can take no space, so a loading avatar may move the layout (skipping all avatars made the snapshot test overflow).
 - Main prompts/answers get `data-fit` and are grown by `Rumpus.fit()` to fill their box.
+- **Answers fill their space**: TV lists of answers (`ANSWER_LISTS` in host.js) grow as a whole into the free height
+  (`growList` → `Rumpus.fillSize`, items sized in em), matchup cards fit each answer (`.vs-text`). Phones:
+  `fillAnswers()` in play.js shares the free height between the buttons of a `.vote-list.fill` and grows each
+  text to fill its button (`.said` = a written line outside a button). Checks: `test/ui/answers.js`.
 - A browser test asserts the TV prompt is ≥ 5% of the screen height.
 - **The TV never scrolls in a game**: `host.js` `shrinkToStage()` zooms the screen's content down
   to fit; the snapshot test renders every recorded screen (bots play with 8 players) and fails on

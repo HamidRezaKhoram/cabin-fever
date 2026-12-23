@@ -15,13 +15,13 @@
  */
 'use strict';
 
-const { BaseGame } = require('./base');
-const house = require('./house');
+const { BaseGame, answerText } = require('./base');
 
 const stats = require('./stats');
 
 const { QUESTIONS } = require('./data/fibbage-questions');
 const library = require('./library');
+const { normalize: tidy, keepsMeaning } = require('../public/answer-text.js');
 
 const BLUFF_MS = parseInt(process.env.RUMPUS_FIB_BLUFF_MS || '40000', 10);
 const CHOOSE_MS = parseInt(process.env.RUMPUS_FIB_CHOOSE_MS || '30000', 10);
@@ -33,14 +33,13 @@ const LIKE_POINTS = 50;    // per 👍 on your lie (players like funny lies whil
 
 // Loose match so a lie that's really the truth (or two identical lies) collapse
 // together regardless of casing / surrounding whitespace / trailing period.
-/** What a lie "says", for comparing it with the truth and with other lies: letters and digits only.
- * The TV collapses spaces and shows punctuation small, so "Mexico," / "New  York" / a zero-width
- * space looked exactly like the real answer and slipped past a trim-and-lowercase check (a cheat:
- * the liar picks the real one, everyone else may pick the fake). Falls back to the plain text when
- * an answer is all punctuation or emoji.
+/** What a lie "says", for comparing it with the truth and with other lies: letters and digits only,
+ * no spaces and no Latin accents ("pele" is Pelé). Text that only looks different ("New  York", a
+ * zero-width space, full-width letters) slipped past a trim-and-lowercase check (a cheat: the liar
+ * picks the real one, everyone else may pick the fake). Falls back to the plain text when nothing is left.
  * @param {unknown} s */
 function normalize(s) {
-  const plain = String(s).normalize('NFKC').toLowerCase();
+  const plain = tidy(String(s).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFKC'));
   const core = plain.replace(/[^\p{L}\p{N}]+/gu, '');
   return core || plain.replace(/\s+/g, ' ').trim();
 }
@@ -96,12 +95,14 @@ class FibbageGame extends BaseGame {
       return;
     }
     this.round += 1;
-    const q = library.drawOne('fibbage', { spicy: this.spicy() }) || QUESTIONS[this.round % QUESTIONS.length];
+    // Only facts whose answer survives the answer style: "3.5" would be shown as a wrong "3 5".
+    const fair = QUESTIONS.filter((x) => keepsMeaning(x.answer));
+    const q = library.drawOne('fibbage', { spicy: this.spicy(), filter: (x) => keepsMeaning(x.answer) }) || fair[this.round % fair.length];
     this.prompt = q.q || '';
     this.poolName = 'fibbage';
     this.item = /** @type {PoolItem} */ (/** @type {unknown} */ (q));
     this.source = /** @type {{ src?: string }} */ (q).src || null;
-    this.answer = q.answer;
+    this.answer = tidy(q.answer); // the truth looks exactly like the lies around it
     this.bluffs = new Map();
     this.collided = new Set();
     this.peeked = new Set();
@@ -119,8 +120,8 @@ class FibbageGame extends BaseGame {
     if (this.destroyed) return;
     if (!this.room.players.has(playerId)) return;
     if (this.phase === 'fib-bluff') {
-      const text = typeof payload.text === 'string' ? house.mask(payload.text.trim().slice(0, 120)) : '';
-      if (!text) return;
+      const text = answerText(payload.text, 120);
+      if (!text) return false;
       if (this.bluffs.has(playerId)) return; // one lie each
       if (normalize(text) === normalize(this.answer)) {
         // They stumbled onto the real answer — reject it and nudge them. But probing ("Audi? Toyota?")

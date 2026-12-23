@@ -13,6 +13,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+const { normalize } = require('../public/answer-text.js');
+
 const DATA_DIR = process.env.RUMPUS_DATA_DIR || path.join(__dirname, '..', 'data');
 const FILE = path.join(DATA_DIR, 'house-rules.json');
 const DEFAULT_SPICY = parseFloat(process.env.RUMPUS_SPICY_SHARE || '0.3');
@@ -79,7 +81,9 @@ function timerFor(gameId) { return rules.timers[gameId] || 1; }
 /** @returns {RegExp | null} */
 function bannedRe() {
   if (!rules.banned.length) return null;
-  const esc = rules.banned.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  // Written answers lose their punctuation (public/answer-text.js): "f-word" is also looked for as "f word".
+  const list = [...new Set([...rules.banned, ...rules.banned.map((w) => normalize(w)).filter(Boolean)])];
+  const esc = list.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   // Word edges in any script: `\\b` only knows ASCII letters, so "écureuil" or "pédé" (accented
   // first/last letter) were never masked in a French room.
   return new RegExp(`(?<![\\p{L}\\p{N}_])(${esc.join('|')})(?![\\p{L}\\p{N}_])`, 'giu');

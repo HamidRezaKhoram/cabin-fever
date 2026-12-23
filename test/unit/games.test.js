@@ -4,6 +4,8 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const { startServer, until, sleep, makeHost, makePlayer, contentDir, PNG, makeRoom } = require('../helpers');
 
+const { normalize } = require('../../public/answer-text.js');
+
 const POOLS = {
   punchline: [{ text: 'Prompt one' }, { text: 'Prompt two' }, { text: 'Prompt three' }],
   trivia: [1, 2, 3].map((i) => ({ q: `Question ${i}?`, choices: ['wrong', 'right', 'nope', 'nah'], correct: 1 })),
@@ -259,23 +261,23 @@ test('Fish Tales: lies matching the truth are bounced; truth 1000, each fooled 5
   by.Ann.submit({ text: 'Lie A' }); by.Ben.submit({ text: 'Lie B' }); by.Cat.submit({ text: 'Lie C' });
   await by.Ann.phase('fib-choose');
   const opt = (p, t) => p.state.gameState.options.find((o) => o.text === t).index;
-  assert.ok(!by.Ann.state.gameState.options.some((o) => o.text === 'Lie A'), 'own lie hidden');
-  by.Cat.submit({ like: opt(by.Cat, 'Lie B') }); // must guess before liking
-  by.Ann.submit({ choice: opt(by.Ann, 'Truthy') });
-  by.Ben.submit({ choice: opt(by.Ben, 'Lie A') });
+  assert.ok(!by.Ann.state.gameState.options.some((o) => o.text === 'lie a'), 'own lie hidden');
+  by.Cat.submit({ like: opt(by.Cat, 'lie b') }); // must guess before liking
+  by.Ann.submit({ choice: opt(by.Ann, 'truthy') });
+  by.Ben.submit({ choice: opt(by.Ben, 'lie a') });
   await until(() => by.Ann.state.you.picked && by.Ben.state.you.picked, 'two guesses in');
   // Likes while waiting: +50 per like to the lie's author; not your own lie, one like per lie each.
-  by.Ann.submit({ like: opt(by.Ann, 'Lie B') });
-  by.Ann.submit({ like: opt(by.Ann, 'Lie B') });
-  by.Ben.submit({ like: opt(by.Ann, 'Lie B') }); // Ben's own lie: ignored
+  by.Ann.submit({ like: opt(by.Ann, 'lie b') });
+  by.Ann.submit({ like: opt(by.Ann, 'lie b') });
+  by.Ben.submit({ like: opt(by.Ann, 'lie b') }); // Ben's own lie: ignored
   await until(() => by.Ann.state.you.liked.length === 1, 'like recorded');
   assert.strictEqual(h.state.phase, 'fib-choose', 'likes do not end the round');
-  by.Cat.submit({ choice: opt(by.Cat, 'Lie A') });
+  by.Cat.submit({ choice: opt(by.Cat, 'lie a') });
   const rev = await h.phase('fib-reveal');
   assert.strictEqual(score('Ann'), 1000 + 2 * 500);
   assert.strictEqual(score('Ben'), 50, 'one like on Lie B');
   assert.strictEqual(score('Cat'), 0, 'Cat fooled nobody (and bounced off the truth)');
-  assert.strictEqual(rev.gameState.result.options.find((o) => o.text === 'Lie B').likes, 1);
+  assert.strictEqual(rev.gameState.result.options.find((o) => o.text === 'lie b').likes, 1);
 });
 
 // ------------------------------------------------------------------ Rainy Day Cards
@@ -392,7 +394,7 @@ test('Campfire Consensus: matching answers group up (300 each for 3), then exact
   by.Ann.submit({ bet: 2 }); by.Ben.submit({ bet: 1 }); by.Cat.submit({ bet: 3 }); by.Dan.submit({ bet: 0 });
   // The herd call: everyone agrees the boxes are the herd (lamp is alone).
   const herd = await h.phase('mr-herd');
-  assert.deepStrictEqual(herd.gameState.answers, ['The Boxes', 'lamp']);
+  assert.deepStrictEqual(herd.gameState.answers, ['the boxes', 'lamp']);
   for (const n of ['Ann', 'Ben', 'Cat', 'Dan']) by[n].submit({ herd: [0] });
   const rev = await h.phase('mr-reveal');
   assert.strictEqual(rev.gameState.result.groups[0].count, 3);
@@ -540,7 +542,7 @@ test('Message in a Bottle: chains pass to the right people, bad images rejected,
   h.emit('host:startGame', { gameId: 'telephone' });
   await h.phase('tel-write');
   await until(() => ps.every((p) => p.state && p.state.phase === 'tel-write'), 'phones writing');
-  assert.ok(ps.every((p) => POOLS.telephone.includes(p.state.you.suggestion)));
+  assert.ok(ps.every((p) => POOLS.telephone.map((x) => normalize(x)).includes(p.state.you.suggestion)));
   by.Ann.submit({ text: 'Ann phrase' });
   await until(() => h.state.gameState.submittedCount === 1, 'one done');
   assert.deepStrictEqual([...h.state.gameState.waitingOn].sort(), ['Ben', 'Cat'], 'TV names who it is waiting on');
@@ -548,8 +550,8 @@ test('Message in a Bottle: chains pass to the right people, bad images rejected,
   await h.phase('tel-draw');
   await until(() => ps.every((p) => p.state.phase === 'tel-draw'), 'phones drawing');
   const prompts = ps.map((p) => p.state.gameState.prev.content);
-  assert.deepStrictEqual([...prompts].sort(), ['Ann phrase', 'Ben phrase', 'Cat phrase']);
-  ps.forEach((p, i) => assert.notStrictEqual(prompts[i], `${p.nickname} phrase`, 'never draw your own phrase'));
+  assert.deepStrictEqual([...prompts].sort(), ['ann phrase', 'ben phrase', 'cat phrase']);
+  ps.forEach((p, i) => assert.notStrictEqual(prompts[i], `${p.nickname.toLowerCase()} phrase`, 'never draw your own phrase'));
   by.Ann.submit({ image: 'javascript:alert(1)' });
   by.Ann.submit({ image: 'data:image/svg+xml;base64,PHN2Zz4=' });
   by.Ann.submit({ image: 'data:image/png;base64,' + 'A'.repeat(500 * 1024) });
@@ -614,9 +616,9 @@ test('Message in a Bottle with 6 players: two groups of 3, chains stay inside th
   await h.phase('tel-draw');
   await until(() => ps.every((p) => p.state.phase === 'tel-draw'), 'phones drawing');
   // Who draws whose phrase: the "passes to" relation forms two separate 3-cycles.
-  const next = new Map(ps.map((p) => [p.state.gameState.prev.content.split(' ')[0], p.nickname]));
+  const next = new Map(ps.map((p) => [p.state.gameState.prev.content.split(' ')[0], p.nickname.toLowerCase()]));
   const cycle = (start) => { const seen = [start]; let x = next.get(start); while (x !== start) { seen.push(x); x = next.get(x); } return seen; };
-  const groups = new Set(ps.map((p) => cycle(p.nickname).sort().join(',')));
+  const groups = new Set(ps.map((p) => cycle(p.nickname.toLowerCase()).sort().join(',')));
   assert.strictEqual(groups.size, 2);
   for (const g of groups) assert.strictEqual(g.split(',').length, 3);
 });

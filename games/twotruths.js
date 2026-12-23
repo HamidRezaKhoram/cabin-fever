@@ -11,7 +11,7 @@
 
 const stats = require('./stats');
 const library = require('./library');
-const { BaseGame, cleanText } = require('./base');
+const { BaseGame, answerText } = require('./base');
 
 const WRITE_MS = parseInt(process.env.RUMPUS_TT_WRITE_MS || '55000', 10);
 const JUDGE_MS = parseInt(process.env.RUMPUS_TT_JUDGE_MS || '35000', 10);
@@ -86,7 +86,7 @@ class TwoTruthsGame extends BaseGame {
         this.liars.set(id, true);
         return this.push();
       }
-      const text = cleanText(payload.text, 110);
+      const text = answerText(payload.text, 110);
       if (!text || this.answers.has(id) || !this.liars.has(id)) return;
       this.answers.set(id, { text, lie: !!this.liars.get(id) });
       if (this.allIn(this.answers)) return this.judge();

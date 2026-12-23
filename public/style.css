@@ -457,12 +457,14 @@ body.host .vs-badge { font-size: max(22px, 4.5vh); }
 body.host .vs-meta { font-size: max(18px, 2.6vh); }
 body.host .vs-bar { height: 2.2vh; }
 body.host ul.scored-list { font-size: max(22px, 3.2vh); }
-body.host .clue-list .clue { font-size: max(26px, 4.6vh); }
+body.host .clue-list { font-size: max(26px, 4.6vh); grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr)); }
+body.host .clue-list .clue { font-size: 1em; line-height: 1.1; }
 body.host .clue-list li { padding: 2vh 1.4vw; }
 body.host .bar-row { font-size: max(22px, 3.6vh); grid-template-columns: minmax(180px, 26vw) 1fr auto; }
 body.host .bar { height: 4vh; }
 body.host .cat-card div { font-size: max(14px, 2.4vh); padding: 6vh 2vw; }
 body.host .chain-entry { width: min(30vw, 34vh); }
+body.host .vs-card .vs-text { overflow-wrap: anywhere; text-align: center; }
 body.host .chain-text { font-size: max(22px, 3.6vh); }
 body.host .waiting-on { font-size: max(28px, 3.2vh); }
 body.host .big-answer { font-size: max(22px, 7vh); }
@@ -828,8 +830,8 @@ body.host.in-game #stage { overflow: hidden; }
 .tv-loading[hidden] { display: none; }
 .tv-loading .spinner { width: 9vh; height: 9vh; }
 /* Campfire Consensus herd call */
-.herd-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.2vh 1.6vh; }
-.herd-card { font-size: 4vh; padding: 0.8vh 2vh; background: var(--panel2, #2a2440); box-shadow: 0 0 0 4px var(--edge, #000); animation: pop-in 0.4s steps(12) both; }
+.herd-cards { font-size: max(28px, 4vh); display: flex; flex-wrap: wrap; justify-content: center; gap: 1.2vh 1.6vh; }
+.herd-card { font-size: 1em; max-width: 100%; padding: 0.8vh 2vh; background: var(--panel2, #2a2440); box-shadow: 0 0 0 4px var(--edge, #000); animation: pop-in 0.4s steps(12) both; }
 .herd-pick .herd-opt.on { background: var(--accent, #f2c14e); color: #1a1423; }
 .herd-pick .herd-opt.on::before { content: '🐑 '; }
 .answers li.herd { outline: 4px solid var(--accent, #f2c14e); }
@@ -921,7 +923,7 @@ body.host.in-game #stage { overflow: hidden; }
 /* In a game the timer bar floats over the top of the stage (it must not push the screen down). */
 body.host.in-game #timerbar { position: absolute; top: 8px; left: 32px; right: 32px; margin: 0; z-index: 2; }
 /* Big rooms (8+ players): long answer lists flow into two columns, doodles stay on one screen. */
-@supports selector(:has(a)) { body.host .phase-view.in-game ol.answers:has(> li:nth-child(6)) { columns: 2; column-gap: 4vh; } }
+@supports selector(:has(a)) { body.host .phase-view.in-game ol.answers:has(> li:nth-child(6)) { columns: 2; column-gap: 5vw; max-width: none; } }
 @supports selector(:has(a)) { body.host .phase-view.in-game ol.answers:has(> li:nth-child(6)) > li { break-inside: avoid; } } /* old TVs: one column, shrinkToStage fits it */
 body.host .doodle-grid { grid-template-columns: repeat(auto-fit, minmax(min(24vh, 220px), 1fr)); }
 body.host .doodle-grid img { max-height: 27vh; object-fit: contain; }
@@ -1394,8 +1396,8 @@ dialog.tv-ask::backdrop { background: rgba(10, 8, 20, 0.65); overflow: hidden; o
 body.host .dd-key li { font-size: max(28px, 2.8vh); }
 .dd-t0 { --dd: #c9f3ff; } .dd-t1 { --dd: #7fd4ff; } .dd-t2 { --dd: #4fa3d9; } .dd-t3 { --dd: #2f6fb0; } .dd-t4 { --dd: #b48cff; }
 .dd-key li b { color: var(--dd); }
-.dd-judge { display: flex; flex-wrap: wrap; justify-content: center; gap: 2vh; margin: 2vh 0; }
-.dd-card { padding: 1.4vh 2vw; background: var(--panel2); box-shadow: 0 0 0 4px var(--edge); font-size: max(28px, 4.4vh); }
+.dd-judge { font-size: max(28px, 4.4vh); display: flex; flex-wrap: wrap; justify-content: center; gap: 2vh; margin: 2vh 0; }
+.dd-card { padding: 1.4vh 2vw; background: var(--panel2); box-shadow: 0 0 0 4px var(--edge); max-width: 100%; }
 .dd-card .dd-robot { display: block; font-size: max(28px, 2.8vh); color: var(--dim); }
 body.host .dd-card .dd-robot { font-size: calc(max(28px, 2.8vh) / var(--unzoom75, 1)); }
 .dd-card.dd-fits { box-shadow: 0 0 0 4px #c9f3ff; }
@@ -1405,7 +1407,7 @@ body.host .dd-card .dd-robot { font-size: calc(max(28px, 2.8vh) / var(--unzoom75
 .dd-dives.dd-many li { margin: 0; }
 .dd-top, .dd-bottom { display: flex; align-items: center; gap: 1vw; min-width: 0; }
 .dd-top .dd-said { flex: 1; min-width: 0; }
-body.host .dd-dives li { font-size: max(28px, 3.4vh); }
+body.host .dd-dives { font-size: max(28px, 3.4vh); }
 .dd-said { overflow-wrap: anywhere; }
 .dd-depth { flex: 0 0 26%; height: 2.2vh; background: rgba(255, 255, 255, 0.08); box-shadow: 0 0 0 3px var(--edge); }
 .dd-depth i { display: block; height: 100%; background: var(--dd, #7fd4ff); }
@@ -1426,3 +1428,16 @@ body.host .dd-note { font-size: calc(max(28px, 2.6vh) / var(--unzoom75, 1)); }
 .mg-track.mg-small { width: min(100%, 92vh); }
 body.host .mg-ends.tv.mg-small { width: min(100%, 92vh); }
 .answers.results.mg-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2vw; }
+
+/* ---- Answers fill the space they are given (Dec 23). TV: the list's font size is searched by host.js growList
+   and its items follow in em; the hidden copy it is measured on (common.js fillSize) has no
+   animations. Phones: play.js fillAnswers shares the free height between the buttons (--ans-h) and grows each
+   answer to fill its button. */
+body.host .fit-copy.phase-view.in-game { min-height: 0; } /* (still a flex column, so margins add up as on the real screen) */
+.fit-copy * { animation: none !important; }
+.tt-said { display: block; }
+body.play .fill > .vote-btn, body.play .fill > .hand-btn, body.play .fav-pick > .fav-btn { min-height: max(56px, var(--ans-h, 0px)); padding: 8px 14px 12px; text-align: center; line-height: 1.1; overflow-wrap: anywhere; }
+body.play .said { margin: 4px 0 10px; line-height: 1.1; overflow-wrap: anywhere; }
+body.play .clue-by { display: block; font-size: calc(18px * var(--phone-scale, 1)); color: var(--dim); }
+body.play input[data-answer] { text-transform: lowercase; } /* (what is sent; the placeholder keeps its capitals) */
+body.play input[data-answer]::placeholder { text-transform: none; }

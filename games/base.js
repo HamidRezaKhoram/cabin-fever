@@ -5,6 +5,7 @@
 'use strict';
 
 const house = require('./house');
+const answers = require('../public/answer-text.js');
 
 const fs = require('fs');
 const path = require('path');
@@ -52,6 +53,13 @@ function guarded(fn, what, game, retry = false) {
 /** @param {unknown} v @param {number} [max] */
 function cleanText(v, max = 120) {
   return typeof v === 'string' ? house.mask(v.trim().replace(/\s+/g, ' ').slice(0, max)) : '';
+}
+
+/** A written answer, as every screen shows it: lower case, letters, numbers and single spaces only
+ * (public/answer-text.js, the same rules as the phone's answer box), capped, banned words masked.
+ * '' = nothing in it: refuse it. @param {unknown} v @param {number} [max] */
+function answerText(v, max = 120) {
+  return typeof v === 'string' ? house.mask(answers.normalize(v.slice(0, 1000), max)) : '';
 }
 
 /** @implements {GameLike} */
@@ -253,4 +261,4 @@ class BaseGame {
   }
 }
 
-module.exports = { BaseGame, loadContent, cleanText, guarded };
+module.exports = { BaseGame, loadContent, cleanText, answerText, guarded };

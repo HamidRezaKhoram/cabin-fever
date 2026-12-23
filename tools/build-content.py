@@ -446,6 +446,32 @@ for w in (json.loads(wotd_path.read_text(encoding='utf-8')) if wotd_path.exists(
 # At most 300 (the same ones each build): more and Fish Tales would be mostly definitions.
 fib.extend(sorted(wotd_fib, key=lambda x: sid('wotd', x['q']))[:300])
 
+# Fish Tales shows every answer in one style: lower case, letters and numbers only (public/answer-text.js).
+# Answers whose punctuation is part of the fact are written out here (None = no fair way to say it: left out).
+# keepsMeaning() in that file is the rule; a content test runs it over the whole pool.
+FIB_IN_WORDS: dict[str, str | None] = {
+    '212°F': '212 degrees Fahrenheit',
+    '8-12 years': '8 to 12 years',
+    '4.5 Billion Years': 'Four and a half billion years',
+    '13.8 Billion Years': 'Almost 14 billion years',
+    '$12.7 Billion': 'Almost 13 billion dollars',
+    'Sagittarius A*': 'Sagittarius A Star',
+    'Vihta / venik': 'Vihta or venik',
+    'A worm (larva)': 'A worm',
+    'Vasopressin (ADH)': 'Vasopressin',
+    'Heart chest pain (angina)': 'Chest pain from the heart',
+    'Thiamine (B1)': 'Thiamine',
+    'Down to f***': 'Down to fuck',
+    'V = I*R': None,
+    '2/2': None,
+    'having lots of oof (money)': 'having lots of money',
+    'to raise (something) to a better state': 'to raise something to a better state',
+}
+for fact in fib:
+    fact['answer'] = FIB_IN_WORDS.get(str(fact['answer']), fact['answer'])
+# A definition that lost its end, or kept wiki markup ("20px&", "[...]"), gives itself away.
+fib = [x for x in fib if x['answer'] and not (x['cat'] == 'Curious words' and re.search(r'\s$|px&|\[', str(x['answer'])))]
+
 write('fibbage', dedupe(fib, lambda x: x['q']))
 
 for c in closest:

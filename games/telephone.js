@@ -7,8 +7,9 @@
 
 const stats = require('./stats');
 
-const { BaseGame, cleanText } = require('./base');
+const { BaseGame, answerText } = require('./base');
 const library = require('./library');
+const { normalize: tidy } = require('../public/answer-text.js');
 
 const FALLBACK = ([
   'A moose doing yoga', 'Grandma on a skateboard', 'A haunted canoe', 'Pizza delivery in space',
@@ -66,8 +67,7 @@ class TelephoneGame extends BaseGame {
     this.scribbled = new Map();
     this.scribbleSeq = 0;
     const ideas = library.draw('telephone', this.order.length, { spicy: this.spicy(), lang: this.room.settings.lang });
-    /** @type {Map<string, string>} */
-    this.suggestions = new Map(this.order.map((id, i) => [id, (ideas[i] && ideas[i].text) || FALLBACK[i % FALLBACK.length]]));
+    this.suggestions = this.ideasFor(ideas);
     this.step = -1;
     /** @type {Map<string, boolean>} */
     this.done = new Map();
@@ -83,6 +83,12 @@ class TelephoneGame extends BaseGame {
 
   start() { this.nextStep(); }
 
+  /** An idea for each player, in the same style as what people write: a chain nobody started begins with its idea.
+   * @param {{ text?: string }[]} ideas @returns {Map<string, string>} */
+  ideasFor(ideas) {
+    return new Map(this.order.map((id, i) => [id, tidy((ideas[i] && ideas[i].text) || FALLBACK[(i + this.trip) % FALLBACK.length], 80)]));
+  }
+
   /** The vote is over: the bottles go out again, with whoever is here now, or the game ends. */
   endTrip() {
     if (this.trip >= this.trips || this.playerIds().length < 2) return this.gameOver();
@@ -94,7 +100,7 @@ class TelephoneGame extends BaseGame {
     this.totalRounds = this.steps;
     this.chains = this.order.map((owner) => ({ owner, entries: /** @type {Entry[]} */ ([]) }));
     const ideas = library.draw('telephone', this.n, { spicy: this.spicy(), lang: this.room.settings.lang });
-    this.suggestions = new Map(this.order.map((id, i) => [id, (ideas[i] && ideas[i].text) || FALLBACK[(i + this.trip) % FALLBACK.length]]));
+    this.suggestions = this.ideasFor(ideas);
     this.step = -1;
     this.favs = [];
     this.favOpen = false;
@@ -169,7 +175,7 @@ class TelephoneGame extends BaseGame {
       if (!validImage(payload.image)) return false;
       entry = { type: 'drawing', by: id, content: payload.image };
     } else {
-      const text = cleanText(payload.text, 80);
+      const text = answerText(payload.text, 80);
       if (!text) return false;
       entry = { type: 'text', by: id, content: text };
     }

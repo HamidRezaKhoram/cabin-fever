@@ -413,16 +413,23 @@ window.Rumpus = /** @type {RumpusNS} */ (/** @type {unknown} */ (Object.assign(w
   }
   const COPY = ['fontFamily', 'fontWeight', 'fontStyle', 'letterSpacing', 'wordSpacing', 'textTransform', 'whiteSpace', 'wordBreak', 'overflowWrap', 'paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom', 'borderLeftWidth', 'borderRightWidth', 'borderLeftStyle', 'borderRightStyle', 'textIndent'];
   /** The font size that fills `el`'s box (searched on the hidden copy; `el` itself isn't touched).
-   * @param {HTMLElement} el @param {{ max?: number, min?: number, maxLines?: number }} [opts] @returns {number} */
-  function fitSize(el, { max = 0.14, min = 0.032, maxLines = 4 } = {}) {
+   * `max`/`min` are shares of the screen height, `maxPx`/`minPx` the same in px; `maxHeight` (px) also caps
+   * the height the text may take, padding included.
+   * @param {HTMLElement} el @param {{ max?: number, min?: number, maxLines?: number, maxPx?: number, minPx?: number, maxHeight?: number }} [opts] @returns {number} */
+  function fitSize(el, { max = 0.14, min = 0.032, maxLines = 4, maxPx, minPx, maxHeight = Infinity } = {}) {
     const vh = window.innerHeight;
-    let lo = Math.round(vh * min), hi = Math.round(vh * max), best = lo;
+    let lo = Math.round(minPx || vh * min), hi = Math.round(maxPx || vh * max), best = lo;
     const width = el.clientWidth || (el.parentElement ? el.parentElement.clientWidth : 0);
     const cs = getComputedStyle(el);
     // The copy: same text, same font settings, same width; line height kept as a ratio of the size.
     const lhRatio = (parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.25) / (parseFloat(cs.fontSize) || 16);
     const m = box();
-    const c = /** @type {HTMLElement} */ (el.cloneNode(true));
+    let c = /** @type {HTMLElement} */ (el.cloneNode(true));
+    if (el.tagName === 'BUTTON') { // a button centres its text in a box of its own: measure it in a plain one
+      c = document.createElement('div');
+      c.className = el.className;
+      c.innerHTML = el.innerHTML;
+    }
     c.removeAttribute('id');
     for (const k of COPY) /** @type {any} */ (c.style)[k] = /** @type {any} */ (cs)[k];
     // Spacing given in em grows with the font: computed values are px at today's size, so pass them on
@@ -434,13 +441,40 @@ window.Rumpus = /** @type {RumpusNS} */ (/** @type {unknown} */ (Object.assign(w
     }
     c.style.display = 'block'; c.style.margin = '0'; c.style.lineHeight = String(lhRatio);
     // Same box as the real one: border-box at its full width, so clientWidth/scrollWidth mean the same.
-    c.style.boxSizing = 'border-box'; c.style.width = (el.offsetWidth || width) + 'px'; c.style.height = 'auto'; c.style.maxHeight = 'none'; c.style.overflow = 'visible';
+    c.style.boxSizing = 'border-box'; c.style.width = (el.offsetWidth || width) + 'px'; c.style.height = 'auto'; c.style.minHeight = '0'; c.style.maxHeight = 'none'; c.style.overflow = 'visible';
+    // Never so big that a word has to be broken (the real element may still break one at the smallest size).
+    c.style.overflowWrap = 'normal';
     m.textContent = ''; m.appendChild(c);
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
       c.style.fontSize = mid + 'px';
       const lines = Math.round(c.scrollHeight / (mid * lhRatio));
-      if (c.scrollWidth <= c.clientWidth + 1 && lines <= maxLines) { best = mid; lo = mid + 1; } else hi = mid - 1;
+      if (c.scrollWidth <= c.clientWidth + 1 && lines <= maxLines && c.scrollHeight <= maxHeight) { best = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    m.textContent = '';
+    return best;
+  }
+  /** One font size for a whole list (its items sized in em): the biggest, from its own size up to `maxPx`,
+   * at which the list is no taller than `maxHeight` and no item is wider than its box. Searched on a hidden
+   * copy, like fitSize; `cls` gives the copy the ancestor classes its CSS rules need.
+   * @param {HTMLElement} el @param {{ maxHeight: number, maxPx: number, cls?: string }} opts @returns {number} */
+  function fillSize(el, { maxHeight, maxPx, cls = '' }) {
+    let lo = Math.floor(parseFloat(getComputedStyle(el).fontSize) || 16), hi = Math.floor(maxPx), best = 0;
+    const width = el.parentElement ? el.parentElement.clientWidth : el.offsetWidth;
+    const wrap = document.createElement('div');
+    wrap.className = cls + ' fit-copy';
+    wrap.style.width = width + 'px';
+    const c = /** @type {HTMLElement} */ (el.cloneNode(true));
+    c.style.margin = '0';
+    wrap.appendChild(c);
+    const m = box();
+    m.textContent = ''; m.appendChild(wrap);
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      c.style.fontSize = mid + 'px';
+      const ok = c.scrollHeight <= maxHeight && c.scrollWidth <= c.clientWidth + 1
+        && [...c.children].every((k) => k.scrollWidth <= k.clientWidth + 1);
+      if (ok) { best = mid; lo = mid + 1; } else hi = mid - 1;
     }
     m.textContent = '';
     return best;
@@ -453,10 +487,11 @@ window.Rumpus = /** @type {RumpusNS} */ (/** @type {unknown} */ (Object.assign(w
   function fitAll(root) {
     if (!root) return;
     // All sizes first, then all writes: a write between two reads would force a whole-page layout each.
-    const els = /** @type {HTMLElement[]} */ ([...root.querySelectorAll('[data-fit]')]).filter((el) => el.isConnected);
+    const els = /** @type {HTMLElement[]} */ ([...root.querySelectorAll('[data-fit]:not([data-fit="fill"])')]).filter((el) => el.isConnected);
     const sizes = els.map((el) => {
-      const [max, lines] = (el.dataset.fit || '').split(',').map(Number);
-      return fitSize(el, { max: max || 0.14, maxLines: lines || 4 });
+      // data-fit="max size, max lines, max height" (sizes as shares of the screen height).
+      const [max, lines, tall] = (el.dataset.fit || '').split(',').map(Number);
+      return fitSize(el, { max: max || 0.14, maxLines: lines || 4, maxHeight: tall ? tall * window.innerHeight : undefined });
     });
     els.forEach((el, i) => { el.style.fontSize = sizes[i] + 'px'; });
   }
@@ -569,5 +604,5 @@ window.Rumpus = /** @type {RumpusNS} */ (/** @type {unknown} */ (Object.assign(w
     } catch (e) { /* no haptics here */ }
   }
 
-  return { haptic, qrSrc, avUrl, time, esc, store, sfx, setMuted, isMuted, countdown, scoredList, signed, games, register, av, setState, getState, morph, playerImg, playerUrl, fit, fitAll, hit };
+  return { haptic, qrSrc, avUrl, time, esc, store, sfx, setMuted, isMuted, countdown, scoredList, signed, games, register, av, setState, getState, morph, playerImg, playerUrl, fit, fitSize, fillSize, fitAll, hit };
 })())));

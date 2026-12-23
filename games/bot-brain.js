@@ -13,11 +13,12 @@
 // A tiny valid PNG (1×1 px) — bots "draw" this.
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-// Bot answers are silly but plausible, so a playtest screen looks like a real game.
+// Bot answers are silly but plausible, so a playtest screen looks like a real game. Written the way a phone
+// sends them (public/answer-text.js): lower case, letters, numbers and spaces only.
 const LINES = [
-  'a suspiciously confident goose', 'my uncle\'s canoe', 'three raccoons in a trench coat', 'pickle juice',
-  'an emotional support moose', 'the dock at 3 a.m.', 'whatever is in that cooler', 'a very loud loon',
-  'grandma\'s secret recipe', 'forgetting the sunscreen', 'a haunted s\'more', 'the Wi-Fi password',
+  'a suspiciously confident goose', 'my uncles canoe', 'three raccoons in a trench coat', 'pickle juice',
+  'an emotional support moose', 'the dock at 3 am', 'whatever is in that cooler', 'a very loud loon',
+  'grandmas secret recipe', 'forgetting the sunscreen', 'a haunted smore', 'the wifi password',
 ];
 const WORDS = ['beer', 'pizza', 'dog', 'beach', 'campfire', 'canoe', 'moose', 'bacon'];
 

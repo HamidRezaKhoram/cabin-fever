@@ -1,7 +1,7 @@
 /* Rumpus host (TV) view — renderer of room:stateUpdate. AGPLv3, see LICENSE. */
 'use strict';
 
-const { esc, store, sfx, countdown, games, av, sprites, music, fx, morph, clock, playerImg, playerUrl, fitAll , hit } = window.Rumpus;
+const { esc, store, sfx, countdown, games, av, sprites, music, fx, morph, clock, playerImg, playerUrl, fitAll, fillSize, hit } = window.Rumpus;
 const socket = io({ transports: ['websocket', 'polling'], tryAllTransports: true, reconnectionDelay: 400, reconnectionDelayMax: 3000 });
 window.Rumpus.time.sync(socket);
 // Real-time games (Lantern Lake) stream positions to the TV 30×/s outside the normal state push.
@@ -1364,14 +1364,37 @@ function layoutStage(force = false) {
   // A crowded screen (a results list for 6+ players) gets a smaller headline, so the list keeps its
   // size instead of the whole screen being zoomed down under the 28 px floor.
   const crowded = phaseView.querySelectorAll('ol.answers li, .bars .bar-row').length >= 6;
-  /** @type {NodeListOf<HTMLElement>} */ (phaseView.querySelectorAll('h1.prompt, h1:not(.prompt)')).forEach((h, i) => { if (i === 0) h.dataset.fit = crowded ? '0.07,3' : '0.13,4'; });
-  /** @type {NodeListOf<HTMLElement>} */ (phaseView.querySelectorAll('.vs-card')).forEach((c) => { c.dataset.fit = '0.07,5'; });
+  // Answers to read or pick from: the headline leaves them room, and they grow into what is left.
+  const list = /** @type {HTMLElement | null} */ (phaseView.querySelector(ANSWER_LISTS));
+  const versus = phaseView.querySelector('.versus');
+  /** @type {NodeListOf<HTMLElement>} */ (phaseView.querySelectorAll('h1.prompt, h1:not(.prompt)')).forEach((h, i) => { if (i === 0) h.dataset.fit = crowded ? '0.07,3' : list || versus ? '0.085,3' : '0.13,4'; });
+  // One size for the whole list (marked, so morph keeps it): its CSS size first, grown below.
+  if (list) { list.dataset.fit = 'fill'; list.style.fontSize = ''; }
+  // Head to head, each answer fills its own card: a short one is huge, a long one still readable.
+  /** @type {NodeListOf<HTMLElement>} */ (phaseView.querySelectorAll('.vs-text')).forEach((c) => { c.dataset.fit = c.closest('.voted') ? '0.1,5,0.24' : '0.16,6,0.42'; });
   /** @type {NodeListOf<HTMLElement>} */ (phaseView.querySelectorAll('.big-answer')).forEach((c) => { c.dataset.fit = '0.12,2'; });
+  /** @type {NodeListOf<HTMLElement>} */ (phaseView.querySelectorAll('.chain-text')).forEach((c) => { c.dataset.fit = '0.08,8,0.26'; });
   phaseView.style.setProperty('--shrink', '1');
   fitAll(phaseView);
+  if (list) growList(list);
   shrinkToStage();
   // The size each still-loading avatar's box has now (layout is fresh here: these reads are free).
   for (const img of /** @type {NodeListOf<HTMLImageElement>} */ (phaseView.querySelectorAll('img.avatar'))) if (!img.complete) loadingBoxes.set(img, `${img.offsetWidth}x${img.offsetHeight}`);
+}
+
+/** Lists of answers on the TV (their items are sized in em, so one font size scales them all). */
+const ANSWER_LISTS = 'ol.answers, .herd-cards, .clue-list, .tt-wall, .dd-judge, .dd-dives';
+/** Grow a list of answers until the screen is full: the free height is read once, the size is searched off-screen.
+ * @param {HTMLElement} list */
+function growList(list) {
+  const cs = getComputedStyle(phaseView);
+  const kids = /** @type {HTMLElement[]} */ ([...phaseView.children]).filter((k) => k.offsetHeight);
+  if (!kids.length) return;
+  const used = Math.max(...kids.map((k) => k.offsetTop + k.offsetHeight)) - Math.min(...kids.map((k) => k.offsetTop));
+  const free = phaseView.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - used;
+  if (free < 8) return; // full already (shrinkToStage takes it from here)
+  const size = fillSize(list, { maxHeight: list.offsetHeight + free - 4, maxPx: innerHeight * 0.1, cls: 'phase-view in-game' });
+  if (size) list.style.fontSize = size + 'px';
 }
 
 /** Never scroll during a game: if the screen's content is taller than the stage (long answers,

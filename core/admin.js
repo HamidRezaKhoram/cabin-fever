@@ -10,6 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const library = require('../games/library');
 const house = require('../games/house');
+const { keepsMeaning } = require('../public/answer-text.js');
 
 /** Every content pool (games/data/pools/*.json), read once. */
 const POOL_NAMES = fs.readdirSync(path.join(__dirname, '..', 'games', 'data', 'pools')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort();
@@ -36,6 +37,7 @@ function itemFromForm(pool, b) {
   }
   if (pool === 'fibbage') {
     const q = t(b.q), answer = t(b.answer, 60);
+    if (answer && !keepsMeaning(answer)) return { error: 'Answers are shown without punctuation, so write this one in words (3.5 → three and a half, $5 → five dollars).' };
     return q.includes('____') && answer ? { item: { q, answer, a } } : { error: 'Fish Tales needs a fact with a blank (____) and its real answer.' };
   }
   if (pool === 'closest') {
