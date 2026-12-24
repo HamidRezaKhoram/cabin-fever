@@ -792,6 +792,18 @@
   /** Porch Confessions phone: this phone's truth/lie calls while judging (author id → true = real). @type {Map<string, boolean>} */
   const ttCalls = new Map();
   let ttKey = '';
+  /** The screen's sender while judging, and the clock that locks in what's picked when time runs out. @type {((payload: any) => void) | null} */
+  let ttSend = null;
+  /** @type {number | null} */
+  let ttTimer = null;
+  const ttStop = () => { if (ttTimer) window.clearTimeout(ttTimer); ttTimer = null; };
+  /** (Re)start that clock: a vote to hurry moves it. The server waits 1.2 s longer for this. @param {number | null} [endsAt] */
+  const ttAutoLock = (endsAt) => {
+    ttStop();
+    const left = endsAt ? endsAt - window.Rumpus.time.now() : 0;
+    if (left <= 0) return;
+    ttTimer = window.setTimeout(() => { ttTimer = null; if (ttSend && ttCalls.size) ttSend({ calls: Object.fromEntries(ttCalls) }); }, left + 100);
+  };
   register('twotruths', {
     host(s) {
       const g = s.gameState;
@@ -807,13 +819,14 @@
       const c = g.current;
       // The reveal keeps the question but not "Confess…": with 28 px labels the screen was too full (UI test, 60% zoom).
       const head2 = `${roundTag(g)}<h1 class="prompt">${esc(g.prompt)}</h1>`;
-      if (g.empty) return `${head2}<p class="big-sub">Not enough confessions came in — new prompt coming up!</p>`;
+      if (g.empty) return `${head2}<p class="big-sub">Not enough confessions came in${g.last ? ' — that was the last round!' : ' — new prompt coming up!'}</p>`;
       if (!c || g.done) {
         return `${head2}<ol class="answers results tt-done">${(g.revealed || []).map((/** @type {any} */ x) => `<li class="${x.lie ? 'lie' : 'winner'}">${av(x.author)} ${esc(x.author)}: ${esc(x.text)} <span class="votes">${x.lie ? '🤥 LIE' : '✅ TRUE'}</span></li>`).join('')}</ol>
           ${scoredList(g.gained)}`;
       }
-      const voters = (/** @type {string[]} */ list) => list.map((n) => av(n)).join('') || '<small>nobody</small>';
-      return `${head2}<div class="tt-card">
+      const voters = (/** @type {string[]} */ list) => list.map((n) => av(n) || ` ${esc(n)} `).join('') || '<small>nobody</small>'; // (left: no picture, so the name)
+      // Keyed: each confession is a new card, so its stamp waits and pops in again.
+      return `${head2}<div class="tt-card" data-key="tt-${g.revealed.length}">
           <p class="tt-by">${av(c.author, 'avatar bob')} ${esc(c.author)} confessed:</p>
           <p class="big-answer">“${esc(c.text)}”</p>
           <p class="tt-stamp ${c.lie ? 'lie' : 'true'}">${c.lie ? '🤥 MADE IT UP!' : '✅ IT\'S TRUE!'}</p>
@@ -822,7 +835,7 @@
     },
     player(s) {
       const g = s.gameState, you = s.you;
-      const key = `${g.round}|${s.phase}`;
+      const key = `${g.round}|${g.prompt}|${s.phase}`; // (the prompt: round 1 of the next game isn't this one)
       if (key !== ttKey) { ttKey = key; ttCalls.clear(); }
       if (s.phase === 'tt-write') {
         if (you.submitted) return waiting('Confession in', 'Poker face on 😐');
@@ -832,9 +845,10 @@
           ${you.canSwitch ? `<button type="button" class="ghost-btn" data-send='{"switchToLie":true}'>Nothing true comes to mind → lie instead</button>` : ''}`;
       }
       if (s.phase === 'tt-judge') {
-        if (you.judged) return waiting('Calls in', 'Let\'s see who was honest…');
+        if (you.judged) { ttStop(); return waiting('Calls in', 'Let\'s see who was honest…'); }
+        ttAutoLock(g.endsAt);
         const list = /** @type {{ id: string, nickname: string, text: string }[]} */ (g.answers || []);
-        return `<h2>Real or made up?</h2><p class="hint">+100 for every right call</p><ul class="tt-judge">${list.map((a) => {
+        return `<h2>Real or made up?</h2><p class="hint">+${100 * (g.multiplier || 1)} for every right call</p><ul class="tt-judge">${list.map((a) => {
           const v = ttCalls.get(a.id);
           return `<li><p>${av(a.nickname, 'avatar')} <b>${esc(a.nickname)}</b></p><p class="said">${esc(a.text)}</p>
             <div class="tt-pick"><button type="button" class="vote-btn ${v === true ? 'on' : ''}" data-tt="${esc(a.id)}" data-v="1">✅ Real</button>
@@ -842,12 +856,18 @@
         }).join('')}</ul><button class="wide" data-tt-lock ${ttCalls.size ? '' : 'disabled'}>Lock in ${ttCalls.size}/${list.length}</button>`;
       }
       const c = g.current;
-      if (g.empty) return '<h1>Too quiet! 🤫</h1><p class="prompt">Not enough confessions — new prompt coming up.</p>';
+      if (g.empty) return '<h1>Too quiet! 🤫</h1><p class="prompt">Not enough confessions' + (g.last ? ' — that was the last round.' : ' — new prompt coming up.') + '</p>';
       if (!c || g.done) return `<h1>Round over</h1><p class="prompt">${signed(you.gained)} this round</p>`;
       if (you.isAuthor) return `<h1>${c.lie ? 'Your lie' : 'Your truth'} is up!</h1><p class="prompt">${c.gained ? `You fooled them: +${c.gained}` : 'Nobody fooled 😅'}</p>`;
       return `<h1>${you.right === true ? `Called it! +${100 * (g.multiplier || 1)}` : you.right === false ? 'Fooled ✗' : '📺 Watch the TV'}</h1><p>${esc(c.author)}: ${c.lie ? 'made it up' : 'it really happened'}</p>`;
     },
     bind(root, api) {
+      const s = api.state;
+      if (s.phase === 'tt-judge' && !s.you.judged) {
+        ttSend = api.send;
+        ttAutoLock(s.gameState.endsAt); // (again: the old screen's cleanup, below, ran after player())
+        api.onCleanup(() => { ttSend = null; ttStop(); });
+      }
       root.querySelectorAll('[data-tt]').forEach((b) => b.addEventListener('click', () => {
         const el = /** @type {HTMLElement} */ (b);
         ttCalls.set(el.dataset.tt || '', el.dataset.v === '1');
