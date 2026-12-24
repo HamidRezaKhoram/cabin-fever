@@ -187,6 +187,7 @@ interface RumpusNS {
   judge?: { warm(): void; ask(q: string, texts: string[]): Promise<(number | null)[] | null>; info: { state: string; ms: number; error: string } };
   /** One look for every written answer (public/answer-text.js; phone page only). */
   answerText: {
+    digits(s: string): string;
     normalize(s: unknown, max?: number): string;
     typing(value: string, caret: number, max?: number): { value: string; caret: number };
     keepsMeaning(s: unknown): boolean;

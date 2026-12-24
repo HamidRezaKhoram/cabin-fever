@@ -95,6 +95,8 @@ class MostLikelyGame extends BaseGame {
   /** @param {string} id @param {Record<string, any>} payload @returns {boolean | void} `false` = turned down */
   handleSubmit(id, payload) {
     if (this.phase !== 'ml-vote' || this.hasVoted(id)) return;
+    // `q`: which prompt the tap was made on. One still on its way when the room skips it isn't for the next.
+    if (payload.q !== undefined && payload.q !== `${this.round}.${this.skipSeq}`) return false;
     // A player id is a string: String() of a crafted object ({toString: 1}) threw, and the TV showed
     // "Something went wrong" for as long as a phone kept sending it.
     const target = payload.target;

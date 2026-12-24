@@ -175,3 +175,15 @@ test('over the wire: a phone that voted for someone who then turns shy gets a ne
     assert.deepStrictEqual(h.state.gameState.result.topIds, [by.Dan.id]);
   } finally { await srv.stop(); }
 });
+
+test('a vote tapped on a prompt the room just skipped does not answer the next prompt', () => play(3, ({ game }) => {
+  const { ui } = client();
+  /** What the first button of this phone's ballot sends. */
+  const tap = () => JSON.parse((/data-send="([^"]+)"/.exec(ui.player(phoneState(game, 'p0'))) || [])[1].replace(/&quot;/g, '"'));
+  const old = tap();
+  game.skipQuestion();
+  assert.strictEqual(game.handleSubmit('p0', old), false);
+  assert.strictEqual(game.votes.size, 0);
+  assert.notStrictEqual(game.handleSubmit('p0', tap()), false);
+  assert.strictEqual(game.votes.size, 1);
+}));
