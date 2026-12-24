@@ -223,7 +223,7 @@ class DeepEndGame extends BaseGame {
       if (typeof sc !== 'number' || !Number.isFinite(sc) || this.robot.has(o.key)) continue;
       this.robot.set(o.key, sc >= judgeCore.ACCEPT ? 'fits' : sc <= judgeCore.DOUBT ? 'doubt' : 'unsure');
     }
-    if (this.playerIds().every((p) => this.judgedAll(p))) this.reveal(); else this.push();
+    if (this.waitingIds().every((p) => this.judgedAll(p))) this.reveal(); else this.push();
     return true;
   }
 
@@ -312,7 +312,7 @@ class DeepEndGame extends BaseGame {
       const o = this.offChart.find((x) => x.key === payload.judge);
       if (!o || o.by.includes(id)) return false; // not on the vote, or your own
       /** @type {Map<string, boolean>} */ (this.judging.get(o.key)).set(id, payload.ok);
-      if (this.playerIds().every((p) => this.judgedAll(p))) this.reveal(); else this.push();
+      if (this.waitingIds().every((p) => this.judgedAll(p))) this.reveal(); else this.push();
     }
   }
 
@@ -324,7 +324,7 @@ class DeepEndGame extends BaseGame {
     for (const o of this.offChart) o.by = o.by.filter((x) => x !== id);
     this.offChart = this.offChart.filter((o) => o.by.length);
     if (this.phase === 'dd-answer' && this.room.players.size && this.allIn(this.answers)) this.closeAnswers();
-    else if (this.phase === 'dd-judge' && this.room.players.size && this.playerIds().every((p) => this.judgedAll(p))) this.reveal();
+    else if (this.phase === 'dd-judge' && this.room.players.size && this.waitingIds().every((p) => this.judgedAll(p))) this.reveal();
   }
 
   common() {

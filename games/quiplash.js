@@ -148,7 +148,7 @@ class QuiplashGame extends BaseGame {
       }
       if (!text) return false;
       this.matchups[asked.mi].answers[asked.side] = text;
-      if (this.playerIds().every((p) => this.remaining(p).length === 0)) this.startVoting();
+      if (this.waitingIds().every((p) => this.remaining(p).length === 0)) this.startVoting();
       else this.push();
       return true;
     } else if (this.phase === 'voting' && payload.bet !== undefined) {
@@ -164,11 +164,14 @@ class QuiplashGame extends BaseGame {
       const c = payload.choice;
       if (m.authors.includes(id) || this.votes.has(id) || (c !== 0 && c !== 1)) return;
       this.votes.set(id, c);
-      if (this.voters().every((v) => this.votes.has(v))) this.finishMatchup();
+      if (this.votesIn()) this.finishMatchup();
       else this.push();
     }
     return undefined;
   }
+
+  /** Everyone who can vote has, leaving out phones that have been away for a while. */
+  votesIn() { const here = this.waitingIds(); return this.voters().every((v) => this.votes.has(v) || !here.includes(v)); }
 
   voters() {
     const m = this.matchups[this.matchIndex];
@@ -254,9 +257,9 @@ class QuiplashGame extends BaseGame {
   }
 
   onPlayerLeft() {
-    if (this.phase === 'answering' && this.room.players.size && this.playerIds().every((p) => this.remaining(p).length === 0)) {
+    if (this.phase === 'answering' && this.room.players.size && this.waitingIds().every((p) => this.remaining(p).length === 0)) {
       this.startVoting();
-    } else if (this.phase === 'voting' && this.voters().every((v) => this.votes.has(v))) {
+    } else if (this.phase === 'voting' && this.votesIn()) {
       this.finishMatchup();
     }
   }

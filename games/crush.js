@@ -99,7 +99,7 @@ class CrushGame extends BaseGame {
       // "Up to 3": done after 1 or 2 instead of holding the room for the full clock.
       if (payload.done === true) {
         this.mingled.add(id);
-        if (this.playerIds().every((p) => this.mingleDone(p))) this.toReply(); else this.push();
+        if (this.waitingIds().every((p) => this.mingleDone(p))) this.toReply(); else this.push();
         return;
       }
       const to = String(payload.to || '');
@@ -107,7 +107,7 @@ class CrushGame extends BaseGame {
       if (!text || to === id || !this.targetable(to) || this.sent(id) >= this.budget(id)) return false;
       this.notes.push({ id: ++this.noteSeq, from: id, to, text, reply: null });
       this.countAdmirers(id);
-      if (this.playerIds().every((p) => this.mingleDone(p))) this.toReply();
+      if (this.waitingIds().every((p) => this.mingleDone(p))) this.toReply();
       else this.push();
     } else if (this.phase === 'cr-reply') {
       const note = this.notes.find((n) => n.id === payload.reply && n.to === id);
@@ -126,11 +126,11 @@ class CrushGame extends BaseGame {
     }
   }
 
-  repliesDone() { return this.notes.every((n) => n.reply || !this.room.players.has(n.to)); }
+  repliesDone() { const here = this.waitingIds(); return this.notes.every((n) => n.reply || !here.includes(n.to)); }
 
   toReply() {
     if (this.phase !== 'cr-mingle') return;
-    if (!this.notes.length) return this.toPick();
+    if (this.repliesDone()) return this.toPick(); // no notes, or only to phones that have been asleep a while
     this.phase = 'cr-reply';
     this.setTimer(REPLY_MS, () => this.toPick());
     this.push();
@@ -196,7 +196,7 @@ class CrushGame extends BaseGame {
     for (const p of this.playerIds()) if (this.mingleDone(p)) this.mingled.add(p);
     this.notes = this.notes.filter((n) => n.from !== id && n.to !== id);
     // Whoever was still to act may be the one who left: move on instead of waiting out the clock.
-    if (this.phase === 'cr-mingle' && this.playerIds().every((p) => this.mingleDone(p))) this.toReply();
+    if (this.phase === 'cr-mingle' && this.waitingIds().every((p) => this.mingleDone(p))) this.toReply();
     else if (this.phase === 'cr-reply' && this.repliesDone()) this.toPick();
     else if (this.phase === 'cr-pick' && this.picksDone()) this.reveal();
   }

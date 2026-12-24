@@ -283,7 +283,7 @@
         if (s.phase === 'st-roles') return 'A storm is rolling in over the lake. Check your secret role — and trust no one.';
         if (s.phase === 'st-talk') return `${end(arr(g.choreNames)[g.choreIndex])} ${ev.name ? `${str(ev.name)}: ${end(ev.desc)}` : ''} ${str(g.leader)}, choose ${str(g.crewSize)} for your crew.`.replace(/\s+/g, ' ').trim();
         if (s.phase === 'st-vote') return `${str(g.leader)} wants to send ${names(g.crew, 6)}. Yes, or no?`;
-        if (s.phase === 'st-votes') return g.votes && g.votes.approved ? 'The crew heads out into the wind.' : g.winReason ? end(g.winReason) : 'Voted down! The storm creeps closer.';
+        if (s.phase === 'st-votes') return g.votes && g.votes.approved ? 'The crew heads out into the wind.' : g.winReason ? end(g.winReason) : g.votes && g.votes.spared ? 'Voted down! But a second wind holds the storm off.' : 'Voted down! The storm creeps closer.';
         if (s.phase === 'st-crew') return 'The crew is at work. Help, or sabotage?';
         // Said as the cards start to flip, so it mustn't give the result away (steps says it after the last one).
         if (s.phase === 'st-reveal') return 'The crew is back. Let\'s see the cards…';

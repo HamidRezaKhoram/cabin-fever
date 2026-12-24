@@ -34,9 +34,12 @@ class FakePeer {
   on(ev, f) { (this.h[ev] = this.h[ev] || []).push(f); return this; }
   once(ev, f) { const w = (...a) => { this.h[ev] = this.h[ev].filter((x) => x !== w); f(...a); }; return this.on(ev, w); }
   emit(ev, ...a) { (this.h[ev] || []).forEach((f) => f(...a)); }
-  connect(id) {
+  connect(id, opts) {
     const mine = new FakeConn(), theirs = new FakeConn();
     mine.other = theirs; theirs.other = mine;
+    theirs.peer = this.id; theirs.metadata = opts && opts.metadata;
+    if (FakePeer.silent) { this.conns.push(mine); return mine; } // the broker connection died without saying so
+    if (FakePeer.blocked) { this.conns.push(mine); mine.peerConnection = { remoteDescription: {} }; setImmediate(() => { const tv = FakePeer.byId.get(id); if (tv) tv.emit('connection', theirs); }); return mine; } // answered, but no link opens
     this.conns.push(mine);
     setImmediate(() => {
       const tv = FakePeer.byId.get(id);
@@ -52,6 +55,7 @@ class FakePeer {
   destroy() { this.destroyed = true; this.conns.forEach((c) => c.close()); }
 }
 FakePeer.byId = new Map();
+FakePeer.silent = FakePeer.blocked = false;
 /** @type {FakePeer[]} */ FakePeer.all = [];
 
 /** A TV and a phone linked through the fake PeerJS. */
@@ -239,4 +243,46 @@ test('after a TV reload (a phone had been in before), a phone that keeps failing
     w.knock('android'); t.mock.timers.tick(9000);
     assert.equal(n, 1);
   } finally { delete global.sessionStorage; }
+});
+
+/** Run `n` failing attempts of a phone page, each with its own clock-driven 10 s. */
+const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+
+test('a stuck phone that reloads or scans again is still the same phone to the TV: two failures, one report', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  FakePeer.byId.clear(); FakePeer.all.length = 0; FakePeer.blocked = true;
+  let stuck = 0;
+  const mem = new Map();
+  global.localStorage = /** @type {any} */ ({ getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => { mem.set(k, v); } });
+  global.sessionStorage = /** @type {any} */ ({ getItem: () => '1', setItem() {} }); // another phone has been in
+  global.window = /** @type {any} */ ({ Peer: FakePeer });
+  global.document = /** @type {any} */ ({ dispatchEvent() { stuck++; } });
+  try {
+    peerTransport().listen('ABCD', () => {}, () => {});
+    for (let load = 1; load <= 2; load++) { // each page load: a new transport, a new Peer
+      let why = '';
+      peerTransport().connect('ABCD', () => {}, (/** @type {string} */ w) => { why = w; });
+      await settle(); t.mock.timers.tick(10001); await settle();
+      assert.equal(why, 'no-path');
+      assert.equal(stuck, load - 1, `after load ${load}`);
+    }
+    assert.equal(FakePeer.all.length, 3, 'one TV, two phone pages');
+  } finally { FakePeer.blocked = false; delete global.localStorage; delete global.sessionStorage; delete global.window; delete global.document; }
+});
+
+test('a phone whose broker connection died quietly starts a new one on the next try', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  FakePeer.byId.clear(); FakePeer.all.length = 0; FakePeer.silent = true;
+  global.window = /** @type {any} */ ({ Peer: FakePeer });
+  global.document = /** @type {any} */ ({ dispatchEvent() {} });
+  try {
+    const net = peerTransport();
+    let why = '';
+    net.connect('ABCD', () => {}, (/** @type {string} */ w) => { why = w; });
+    await settle(); t.mock.timers.tick(10001); await settle();
+    assert.equal(why, 'timeout', 'the TV never answered: not "found the TV"');
+    assert.equal(FakePeer.all[0].destroyed, true);
+    net.connect('ABCD', () => {}, () => {});
+    assert.equal(FakePeer.all.length, 2, 'a new Peer');
+  } finally { FakePeer.silent = false; delete global.window; delete global.document; }
 });

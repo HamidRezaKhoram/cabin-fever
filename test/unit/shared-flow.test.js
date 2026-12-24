@@ -120,3 +120,37 @@ test('banning a word matches what people read, not the field names', () => {
     assert.strictEqual(house.isBanned({ id: 'x', q: 'How many?', choices: ['the answer', 'b'] }), true);
   } finally { house.update({ banned: [] }); }
 });
+
+/** p3's phone has been asleep for a minute. @param {any} room */
+const doze = (room) => { const p = room.players.get('p3'); p.connected = false; p.awayAt = Date.now() - 60000; };
+
+test('Campfire Quips doesn\'t wait for a sleeping phone, writing or voting', () => {
+  const { game, room } = mk('quiplash');
+  try {
+    game.start(); doze(room);
+    for (const id of ['p0', 'p1', 'p2']) for (let k = 0; k < 2; k++) game.handleSubmit(id, { text: `a quip ${id} ${k}` });
+    assert.strictEqual(game.phase, 'voting');
+    while (game.phase === 'voting' && game.matchups[game.matchIndex].answers.some((/** @type {any} */ a) => a == null)) game.finishMatchup();
+    const m = game.matchups[game.matchIndex];
+    for (const id of ['p0', 'p1', 'p2']) if (!m.authors.includes(id)) game.handleSubmit(id, { choice: 0 });
+    assert.notStrictEqual(game.phase, 'voting');
+  } finally { game.destroy(); }
+});
+
+test('Cottage Crush doesn\'t wait for a sleeping phone\'s notes or replies', () => {
+  const { game, room } = mk('crush');
+  try {
+    game.start(); doze(room);
+    for (const id of ['p0', 'p1', 'p2']) while (game.phase === 'cr-mingle' && !game.mingleDone(id)) assert.notStrictEqual(game.handleSubmit(id, { to: 'p3', text: 'hello there' }), false);
+    assert.strictEqual(game.phase, 'cr-pick', 'all the notes went to the sleeper: nobody here has one to answer');
+  } finally { game.destroy(); }
+});
+
+test('Storm Watch doesn\'t wait for a sleeping phone\'s accusation', () => {
+  const { game, room } = mk('storm', 5);
+  try {
+    game.start(); doze(room); game.winner = 'raccoon'; game.toAccuse();
+    for (const id of ['p0', 'p1', 'p2', 'p4']) game.handleSubmit(id, { accuse: id === 'p0' ? 'p1' : 'p0' });
+    assert.strictEqual(game.phase, 'st-final');
+  } finally { game.destroy(); }
+});

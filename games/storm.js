@@ -259,6 +259,9 @@ class StormGame extends BaseGame {
     this.nextChore();
   }
 
+  /** Every crew member still around has played a card. */
+  cardsIn() { const here = this.waitingIds(); return this.crew.every((c) => this.cards.has(c) || !here.includes(c)); }
+
   toCrew() {
     this.storm = 0;
     this.phase = 'st-crew';
@@ -336,7 +339,7 @@ class StormGame extends BaseGame {
   huntOn() { return this.winner === 'cottage' && !!this.lookoutId && this.room.players.has(this.lookoutId); }
   /** @param {string} id */
   hunting(id) { return this.huntOn() && this.side(id) === 'raccoon'; }
-  accuseDone() { return this.playerIds().every((id) => this.accusations.has(id) || this.unmask.has(id)); }
+  accuseDone() { return this.waitingIds().every((id) => this.accusations.has(id) || this.unmask.has(id)); }
 
   toAccuse() {
     this.phase = 'st-accuse';
@@ -391,7 +394,7 @@ class StormGame extends BaseGame {
       if (dbl) { this.used.add(id); this.doubledBy = id; }
       this.cards.set(id, !raccoon ? 'help' : dbl ? 'double' : payload.card);
       if (payload.fix && this.roles.get(id) === 'handyman' && !this.used.has(id)) { this.used.add(id); this.fixedBy = id; }
-      if (this.crew.every((c) => this.cards.has(c) || !this.room.players.has(c))) this.playChore(); else this.push();
+      if (this.cardsIn()) this.playChore(); else this.push();
     } else if (this.phase === 'st-talk' && typeof payload.hunch === 'string' && id !== this.leader()) {
       // A private hunch while the leader picks: any other player, changeable, shown at the very end.
       const who = payload.hunch;
@@ -447,7 +450,7 @@ class StormGame extends BaseGame {
     if (this.phase === 'st-talk' && id === this.leader()) { this.leaderIdx++; this.nextChore(); return; }
     if (this.phase === 'st-roles' && this.room.players.size && this.allIn(this.ready)) this.nextChore();
     else if (this.phase === 'st-vote' && this.room.players.size && this.allIn(this.votes)) this.countVotes();
-    else if (this.phase === 'st-crew' && this.crew.every((c) => this.cards.has(c) || !this.room.players.has(c))) this.playChore();
+    else if (this.phase === 'st-crew' && this.cardsIn()) this.playChore();
     else if (this.phase === 'st-accuse' && this.room.players.size && this.accuseDone()) this.final();
   }
 

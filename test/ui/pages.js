@@ -443,6 +443,24 @@ const { check, errors } = t;
     } finally { await hidden.close(); }
   });
 
+  await check('a TV computer with no microphone: 📶 says how to allow it, and once allowed it works', async () => {
+    const bare = await chromium.launch(); // no fake microphone or camera: there is none in the container
+    try {
+      const c = await bare.newContext({ viewport: { width: 1280, height: 720 } });
+      const p = await c.newPage();
+      await p.goto(`${BASE}host`);
+      const press = async () => {
+        await p.evaluate(() => document.dispatchEvent(new CustomEvent('cf:lan-help')));
+        await p.click('.lan-help [data-lan="allow"]', { timeout: 10000 });
+        await p.waitForFunction(() => !document.querySelector('.lan-help [data-lan="allow"]'), null, { timeout: 10000 });
+        return (await p.textContent('.lan-help')) || '';
+      };
+      assert.match(await press(), /Site settings/);
+      await c.grantPermissions(['microphone'], { origin: new URL(BASE).origin });
+      assert.match(await press(), /Done/);
+    } finally { await bare.close(); }
+  });
+
   await check('no page errors anywhere', async () => { assert.deepStrictEqual(errors, []); });
 
   await browser.close();
