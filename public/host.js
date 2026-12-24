@@ -169,6 +169,18 @@ function narrateScreen(st, key, fresh) {
 }
 /** When the current intro card goes away (showIntro). */
 let introUntil = 0;
+/** The title card on screen, and Storm Watch's one still to come. @type {HTMLElement | null} */
+let introCard = null;
+/** @type {number | undefined} */
+let introTimer;
+/** The screen under the title card moved on (Skip, a vote, End): the card must not cover the next one. */
+function endIntro() {
+  clearTimeout(introTimer);
+  introUntil = 0;
+  if (introCard) introCard.remove();
+  introCard = null;
+  document.querySelectorAll('.storm-transition').forEach((el) => el.remove());
+}
 
 function showIntro(/** @type {any} */ gameId) {
   const meta = gameList().find((/** @type {any} */ g) => g.id === gameId);
@@ -183,6 +195,7 @@ function showIntro(/** @type {any} */ gameId) {
       <div class="intro-crew">${state.players.map((/** @type {any} */ p) => playerImg(p, 'avatar big bob')).join('')}</div>
     </div>`;
   document.body.appendChild(el);
+  introCard = el;
   introUntil = Date.now() + 4000;
   setTimeout(() => el.classList.add('out'), 3800);
   setTimeout(() => el.remove(), 4400);
@@ -409,6 +422,9 @@ document.addEventListener('click', (e) => {
     if (again && document.body.classList.contains('kbd')) again.focus({ preventScroll: true });
   }
   if (act.dataset.act === 'lineup-play' && lineup.length) {
+    // Too few players for every game in it: the server would refuse, so say why and keep the lineup.
+    const min = Math.min(...lineup.map((x) => Number((gameList().find((/** @type {any} */ gm) => gm.id === x) || {}).minPlayers) || 2));
+    if (state.players.length < min) { remoteToast(`Needs ${min}+ players`); return; }
     socket.emit('host:startNight', { games: lineup });
     lineup = [];
   }
@@ -418,7 +434,7 @@ document.addEventListener('click', (e) => {
     render();
     // The shelf now holds that kind only: its first cartridge comes to the middle (the tab keeps the focus).
     const first = /** @type {HTMLElement | null} */ (document.querySelector('.shelf .game-pick'));
-    if (first) centreCart(first, true);
+    if (first) { showDetail(first); centreCart(first, true); }
   }
   if (act.dataset.act === 'surprise') surprise();
   if (act.dataset.act === 'edit-players') { editPlayers = !editPlayers; render(); }
@@ -1166,7 +1182,12 @@ function render() {
 
   // Work out end-of-game awards before the game-over screen is drawn.
   if (phase === 'gameover' && lastPhaseKey && !lastPhaseKey.startsWith('gameover')) {
-    if (gameStats) gameStats.snaps.push(snapshotScores());
+    if (gameStats) {
+      // The last result screen usually has the final scores already: a second, equal snapshot made
+      // every "last round" gain 0, so nobody ever got CLUTCH.
+      const end = snapshotScores(), prev = gameStats.snaps[gameStats.snaps.length - 1];
+      if (!prev || [...end].some(([id, v]) => v !== prev.get(id))) gameStats.snaps.push(end);
+    }
     lastAwards = computeAwards();
     gameStats = null;
   }
@@ -1197,6 +1218,7 @@ function render() {
 
   const key = [phase, g.round || 0, g.chainIndex || 0, g.matchIndex == null ? '' : g.matchIndex, g.skipSeq || 0].join(':');
   const phaseChanged = key !== lastPhaseKey;
+  const joinedLate = lastPhaseKey === null; // this page just loaded: a game on screen started before it
   let freshGame = false;
   if (phaseChanged) {
     lastPhaseKey = key;
@@ -1206,11 +1228,11 @@ function render() {
     const fresh = isGame && startedGame !== g.gameId;
     startedGame = isGame ? g.gameId : null;
     freshGame = fresh;
-    if (fresh) {
-      gameStats = { gameId: g.gameId, start: snapshotScores(), snaps: [] };
-      leaderId = null;
+    endIntro();
+    if (fresh) { gameStats = { gameId: g.gameId, start: snapshotScores(), snaps: [] }; leaderId = null; }
+    if (fresh && !joinedLate) {
       // Storm Watch is its own mode: a storm rolls in before the title card.
-      if (g.gameId === 'storm') { window.Rumpus.stormTransition(); introUntil = Date.now() + 7400; setTimeout(() => showIntro(g.gameId), 3400); } else showIntro(g.gameId);
+      if (g.gameId === 'storm') { window.Rumpus.stormTransition(); introUntil = Date.now() + 7400; introTimer = window.setTimeout(() => showIntro(g.gameId), 3400); } else showIntro(g.gameId);
       // Loon Call's tune-up clicks start right after the title card: no jingle or narrator over them
       // (never talk over a rhythm game).
       if (g.gameId === 'looncall') music.play(cueFor(state));
@@ -1555,7 +1577,7 @@ document.addEventListener('keydown', (e) => {
     const shelf = cur && dx && cur.matches('.game-pick') ? [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.shelf .game-pick'))] : null;
     const along = shelf && cur ? shelf[Math.max(0, Math.min(shelf.length - 1, shelf.indexOf(cur) + dx))] : null;
     const next = along || (onControl ? nearest(/** @type {HTMLElement} */ (cur), dx, dy)
-      : ((openBox() ? null : /** @type {HTMLElement | null} */ (document.querySelector('.game-pick:not([aria-disabled="true"])'))) || remoteTargets()[0] || null));
+      : ((openBox() ? null : /** @type {HTMLElement | null} */ (document.querySelector('.game-pick:not([aria-disabled="true"]), .next-game-btn'))) || remoteTargets()[0] || null));
     wantFocus = !next; // nothing to focus yet (the menu isn't drawn): it lands as soon as it is (keepFocus)
     if (next && next !== cur) {
       // Onto a cartridge, focusin turns the wheel (its clicks are the sound): no scrollIntoView on top of it.
@@ -1572,6 +1594,10 @@ document.addEventListener('keydown', (e) => {
     if (!card) { wantFocus = true; return; }
     card.focus({ preventScroll: true });
     if (lit) card.click(); else sfx.select();
+  } else if (e.key === 'Enter' && !onControl && document.querySelector('.next-game-btn')) {
+    // The final scores: OK goes on to the menu (its one button), without hunting for the focus first.
+    e.preventDefault();
+    /** @type {HTMLElement} */ (document.querySelector('.next-game-btn')).click();
   } else if (e.key === 'Enter' && onControl && cur instanceof HTMLSelectElement) {
     // OK on a dropdown: open its list where the browser can (Chrome won't open a <select> on Enter), else
     // step to the next choice (older TV browsers have no showPicker()).

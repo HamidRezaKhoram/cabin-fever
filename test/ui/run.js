@@ -1371,6 +1371,7 @@ const allPages = t.pages;
   });
 
   await require('./answers').answerChecks({ check, browser, watch, BASE });
+  await require('./tv-page')(browser, BASE, check, watch);
 
   // The nightly lab plays 6 short-named robots, so what it measures depends on the draw. These are the screens that
   // zoom the most, made as crowded as a real room can: 8 players with 16-letter names, a long prompt, the stakes badge.
