@@ -45,7 +45,7 @@ const TUNE = { name: 'Tune-up', bpm: 100, clicks: 8 };
 
 /** @typedef {'perfect' | 'good' | 'miss'} HitKind */
 /** @typedef {{ steps: number[], by: string | null, callAt: number, echoAt: number }} Phrase */
-/** @typedef {{ kind: 'tune' | 'song' | 'call', name: string, bpm: number, root: number, startAt: number, barMs: number, beats: number, steps: number, feel: string, countIn: number, phrases: Phrase[], clicks: number[], caller: string | null, endAt: number }} Schedule */
+/** @typedef {{ kind: 'tune' | 'song' | 'call', name: string, bpm: number, root: number, startAt: number, barMs: number, beats: number, steps: number, feel: string, countIn: number, phrases: Phrase[], clicks: number[], caller: string | null, callerName: string | null, endAt: number }} Schedule */
 
 /**
  * Judge one echoed bar. Taps (server ms, already calibrated) are lined up with the notes by the
@@ -94,15 +94,16 @@ function judge(notes, taps) {
 }
 
 /**
- * A phone's delay: the median of (tap − nearest click) over taps that were near a click.
- * Needs 3+ usable taps; clamped to ±350 ms (beyond that it's a mis-tap, not latency).
+ * A phone's delay: the median of (tap − its click). Delays are mostly late (a Bluetooth speaker adds
+ * up to 0.3 s, about half a beat), so a tap belongs to the click up to 7/12 of a beat before it (350 ms
+ * in the tune-up) or 5/12 after it. (The nearest click read a 320 ms delay as 280 ms early.)
+ * Needs 3+ usable taps.
  * @param {number[]} clicks @param {number[]} taps
  */
 function calibrate(clicks, taps) {
-  const ds = taps.map((t) => {
-    const near = clicks.reduce((a, b) => (Math.abs(b - t) < Math.abs(a - t) ? b : a), Infinity);
-    return t - near;
-  }).filter((d) => Math.abs(d) <= 400).sort((a, b) => a - b);
+  const beat = clicks.length > 1 ? clicks[1] - clicks[0] : 600;
+  const ds = taps.flatMap((t) => clicks.map((c) => t - c).filter((d) => d >= (-beat * 5) / 12 && d < (beat * 7) / 12))
+    .sort((a, b) => a - b);
   if (ds.length < 3) return 0;
   const mid = ds.length % 2 ? ds[(ds.length - 1) / 2] : (ds[ds.length / 2 - 1] + ds[ds.length / 2]) / 2;
   return Math.round(Math.max(-350, Math.min(350, mid)));
@@ -169,27 +170,35 @@ class LoonCallGame extends BaseGame {
     super.destroy();
   }
 
+  /** Also when the room ends a song half-way (too few players left): its bars must not score any more. */
+  gameOver() {
+    this.phraseTimers.forEach(clearTimeout);
+    this.phraseTimers = [];
+    super.gameOver();
+  }
+
   start() { this.tune(); }
 
   // --- schedules -------------------------------------------------------------
 
-  /** @param {Omit<Schedule, 'startAt' | 'barMs' | 'endAt' | 'phrases' | 'clicks' | 'beats' | 'steps' | 'feel'> & { phrases?: number[][], clicks?: number, beats?: number, steps?: number, feel?: string, lead?: number }} spec */
+  /** @param {Omit<Schedule, 'startAt' | 'barMs' | 'endAt' | 'callerName' | 'phrases' | 'clicks' | 'beats' | 'steps' | 'feel'> & { phrases?: number[][], clicks?: number, beats?: number, steps?: number, feel?: string, lead?: number }} spec */
   schedule(spec) {
     const bpm = spec.bpm * TEMPO;
     const beats = spec.beats || 4, steps = spec.steps || STEPS;
     const barMs = (beats * 60000) / bpm;
+    const callerName = spec.caller ? this.nick(spec.caller) : null; // (kept: the caller may leave)
     const startAt = Date.now() + LEAD_MS + (spec.lead || 0);
     const beat = barMs / beats;
     const firstBar = startAt + spec.countIn * barMs;
     /** @type {Phrase[]} */
     const phrases = (spec.phrases || []).map((steps, i) => ({
-      steps, by: spec.caller ? this.nick(spec.caller) : null,
+      steps, by: callerName,
       callAt: firstBar + 2 * i * barMs, echoAt: firstBar + (2 * i + 1) * barMs,
     }));
     // Clicks start right away: the count-in of a song, the tune-up beats, or a caller's metronome.
     const clicks = Array.from({ length: spec.clicks || 0 }, (_, i) => startAt + i * beat);
     const endAt = phrases.length ? phrases[phrases.length - 1].echoAt + barMs : (clicks.length ? clicks[clicks.length - 1] + beat : firstBar + barMs);
-    this.sched = { kind: spec.kind, name: spec.name, bpm, root: spec.root, caller: spec.caller, countIn: spec.countIn, startAt, barMs, beats, steps, feel: spec.feel || '', phrases, clicks, endAt };
+    this.sched = { kind: spec.kind, name: spec.name, bpm, root: spec.root, caller: spec.caller, callerName, countIn: spec.countIn, startAt, barMs, beats, steps, feel: spec.feel || '', phrases, clicks, endAt };
     this.taps = new Map();
     this.last = new Map();
     this.judged = new Map();
@@ -304,7 +313,8 @@ class LoonCallGame extends BaseGame {
       // right after it — the way bots play, and a phone catching up — still count.)
       const bar = (s.phrases || []).find((/** @type {{ echoAt: number }} */ ph) => t >= ph.echoAt - GRACE_MS && t <= ph.echoAt + s.barMs + GRACE_MS);
       if (bar && now > bar.echoAt + s.barMs * 2 + GRACE_MS) continue;
-      if (mine.length >= 200) break;
+      // Full (someone drumming all through the song): forget the oldest, long scored, not the newest.
+      if (mine.length >= 200) mine.shift();
       mine.push(t);
       added++;
       if (list.length === 1) this.feedback(id, t);
@@ -344,8 +354,11 @@ class LoonCallGame extends BaseGame {
     const from = p.echoAt - MATCH, to = p.echoAt + s.barMs + MATCH;
     // Everyone echoes — the caller too (playtest: sitting out their own call left them idle 33 s).
     const echoers = this.playerIds();
-    const others = echoers.filter((id) => id !== s.caller);
-    let allClean = echoers.length > 1;
+    // A sleeping phone (its seat is held for half an hour) doesn't count as part of the room: it kept
+    // everyone else from ever being IN SYNC. Its taps, if it sent any before it went, do count.
+    const here = new Set(echoers.filter((id) => (this.player(id) || { connected: false }).connected !== false || (this.taps.get(id) || []).some((t) => t >= from && t < to)));
+    const others = echoers.filter((id) => id !== s.caller && here.has(id));
+    let allClean = here.size > 1;
     let hitsForCaller = 0;
     for (const id of echoers) {
       const off = this.calib.get(id) || 0;
@@ -353,18 +366,22 @@ class LoonCallGame extends BaseGame {
       const j = judge(notes, taps);
       if (!this.judged.has(id)) this.judged.set(id, new Map());
       /** @type {Map<number, ReturnType<typeof judge>>} */ (this.judged.get(id)).set(i, j);
-      if (!j.clean) allClean = false;
+      if (!j.clean && here.has(id)) allClean = false;
       // Keep tuning each phone as it plays: if a clean-ish bar was consistently early or late,
       // nudge its delay halfway towards it (speakers and phones drift; the tune-up is 8 taps).
-      const ds = j.hits.filter((h) => h.d !== null && h.kind !== 'miss').map((h) => /** @type {number} */ (h.d));
+      // Every note matched and all off by about the same: that's a delay too, even one so long that
+      // they were all misses (a phone that slept through the tune-up was "too late" all game).
+      const off1 = j.hits.filter((h) => h.d !== null).map((h) => /** @type {number} */ (h.d));
+      const steady = off1.length === j.hits.length && Math.max(...off1) - Math.min(...off1) <= 2 * PERFECT;
+      const ds = steady ? off1 : j.hits.filter((h) => h.d !== null && h.kind !== 'miss').map((h) => /** @type {number} */ (h.d));
       if (!j.extras && ds.length >= 2) {
         const mean = ds.reduce((a, b) => a + b, 0) / ds.length;
         if (Math.abs(mean) >= 15) this.calib.set(id, Math.max(-350, Math.min(350, Math.round(off + mean / 2))));
       }
-      if (id !== s.caller) hitsForCaller += j.hits.filter((h) => h.kind !== 'miss').length;
+      if (id !== s.caller && here.has(id)) hitsForCaller += j.hits.filter((h) => h.kind !== 'miss').length;
       this.give(id, j.points);
     }
-    if (allClean) for (const id of echoers) this.give(id, PTS.sync);
+    if (allClean) for (const id of here) this.give(id, PTS.sync);
     // The caller earns for every note the room echoed back: tricky-but-fair calls pay best.
     if (s.caller && others.length) this.give(s.caller, Math.round((PTS.callNote * hitsForCaller) / others.length));
     this.phraseLog.push({ phrase: i, sync: allClean });
@@ -406,7 +423,11 @@ class LoonCallGame extends BaseGame {
     this.push();
   }
 
-  onPlayerLeft() { /* timers drive every phase; leavers simply stop scoring */ }
+  /** Timers drive every phase and leavers simply stop scoring — but a call needs its writer.
+   * @param {string} id */
+  onPlayerLeft(id) {
+    if (this.phase === 'lc-compose' && this.composer === id && this.room.players.size >= 2) this.compose();
+  }
 
   // --- views --------------------------------------------------------------------
 
@@ -414,7 +435,7 @@ class LoonCallGame extends BaseGame {
     const s = this.sched;
     if (!s) return null;
     return { kind: s.kind, name: s.name, bpm: s.bpm, root: s.root, startAt: s.startAt, barMs: s.barMs, countIn: s.countIn, endAt: s.endAt,
-      clicks: s.clicks, phrases: s.phrases, caller: s.caller ? this.nick(s.caller) : null, steps: s.steps, beats: s.beats, feel: s.feel,
+      clicks: s.clicks, phrases: s.phrases, caller: s.callerName, steps: s.steps, beats: s.beats, feel: s.feel,
       // The judging windows, so a phone's instant feedback says what the server will.
       win: { perfect: PERFECT, good: GOOD, match: MATCH } };
   }

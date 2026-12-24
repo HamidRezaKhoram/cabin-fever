@@ -499,10 +499,10 @@ function cueFor(/** @type {any} */ st) {
   if (p === 'trivia-category') return 'category';
   // Within a game the music stays on the game's theme (stingers mark votes and
   // reveals) — switching tracks every 10–20 s between vote/reveal was jarring.
+  if (p === 'lc-tune' || p === 'lc-song' || p === 'lc-compose') return 'silence'; // Loon Call plays its own beat (×3 song too)
   if (g.stage === 3 || g.multiplier === 3) return 'final';
   if (p === 'imp-vote' || p === 'ml-vote') return 'vote';     // accusation moments get tension music
   if (p === 'tel-reveal') return 'reveal';                    // the long chain showcase
-  if (p === 'lc-tune' || p === 'lc-song' || p === 'lc-compose') return 'silence'; // Loon Call plays its own beat
   return 'game:' + g.gameId;
 }
 
@@ -1446,7 +1446,8 @@ phaseView.addEventListener('load', (e) => {
 /** @type {any} */ (window).cfLayoutIdle = () => !(/** @type {any} */ (window).cfLayoutBusy());
 
 function tick(/** @type {any} */ left) {
-  if (left > 0 && left <= 5) sfx.tick();
+  const song = state && /^lc-(tune|song|compose)$/.test(state.phase); // Loon Call: no ticks across its beat
+  if (left > 0 && left <= 5 && !song) sfx.tick();
   // Only while people are still answering: not on a reveal, a result (mg-result, lc-result…) or an intro card.
   const inputish = state && !/lobby|gameover|reveal|result|intro|night-next/.test(state.phase);
   music.setHurry(inputish && left > 0 && left <= 10);

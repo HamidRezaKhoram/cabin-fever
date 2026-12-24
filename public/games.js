@@ -1053,6 +1053,9 @@
   /** @type {LcSched | null} the schedule on screen (TV or phone) */
   let lcSched = null;
   let lcScheduledAt = 0;
+  /** TV: how far the sound clock was ahead of the server's when the song was booked (s), the last gap
+   * seen since, and frames until the next look. */
+  const lcSync = { base: 0, gap: 0, wait: 0 };
   // A little melody for the lead loon: the pitch follows the step in the bar.
   const LC_PITCH = [1, 1.125, 1.25, 1.333, 1.5, 1.333, 1.25, 1.125];
 
@@ -1070,12 +1073,13 @@
     const r = m.rhythm;
     r.stop(); // a new schedule replaces whatever was still booked (a song cut short by Skip)
     const ctxNow = r.now(), srvNow = window.Rumpus.time.now();
+    lcSync.base = ctxNow - srvNow / 1000; lcSync.gap = 0; lcSync.wait = 30;
     // Booked early by the TV's output delay, so the call is HEARD on the beat the phones judge and
     // show. (Booked on time, it came out of a TV's speakers 0.1–0.25 s late: the echo the room played
     // back to the sound didn't match the call's grid.)
     const lag = r.latency ? r.latency() : 0;
     const at = (/** @type {number} */ ms) => ctxNow + (ms - srvNow) / 1000 - lag;
-    const future = (/** @type {number} */ ms) => ms > srvNow + 20;
+    const future = (/** @type {number} */ ms) => ms > srvNow + 20 + lag * 1000; // (a sound booked in the past comes out at once)
     const beats = s.beats || 4;
     s.clicks.forEach((c, i) => { if (future(c)) r.click(at(c), i % beats === 0); });
     if (!s.phrases.length) return;
@@ -1101,6 +1105,19 @@
     });
   }
 
+  /** TV, once a second: the song is booked ahead on the sound clock, so if that clock stopped for a while
+   * (the TV paused its audio) the rest came out late against the notes. Book it again once the clock runs
+   * evenly. @param {LcSched} s */
+  function lcCheckAudio(s) {
+    const m = window.Rumpus.music;
+    if (!m || !m.rhythm || !m.rhythm.ready() || lcScheduledAt !== s.startAt || --lcSync.wait > 0) return;
+    const gap = m.rhythm.now() - window.Rumpus.time.now() / 1000 - lcSync.base;
+    const even = Math.abs(gap - lcSync.gap) < 0.04;
+    lcSync.gap = gap;
+    lcSync.wait = even ? 30 : 6; // (moving: look again soon)
+    if (Math.abs(gap) > 0.08 && even) { lcScheduledAt = 0; lcScheduleAudio(s); }
+  }
+
   /** Where are we in the schedule right now? @param {LcSched} s @param {number} t */
   function lcWhere(s, t) {
     const beats = s.beats || 4;
@@ -1112,6 +1129,7 @@
       const mode = t < s.startAt ? 'ready' : t >= s.endAt ? 'done' : s.kind === 'call' && i < beats ? 'count' : 'clicks';
       return { mode, beat: i, bar: Math.floor(i / beats), callNote: false, step: -1, phrase: -1 };
     }
+    if (t < s.startAt) return { mode: 'ready', beat: -1, bar: -1, callNote: false, step: -1, phrase: -1 }; // (counted down twice: 2 1, 4 3 2 1)
     if (t < first) return { mode: 'count', beat: Math.floor((t - s.startAt) / beatMs), bar: -1, callNote: false, step: -1, phrase: -1 };
     const k = Math.floor((t - first) / s.barMs);
     if (k >= s.phrases.length * 2) return { mode: 'done', beat: 0, bar: k, callNote: false, step: -1, phrase: -1 };
@@ -1128,8 +1146,10 @@
   const lcLeads = document.getElementsByClassName('lc-lead');
   const lcTaps = document.getElementsByClassName('lc-tap');
   const lcHwys = document.getElementsByClassName('lc-hwy');
-  /** This phone's own taps this song (server ms), drawn on its highway. @type {number[]} */
+  /** This phone's own taps this song (server ms, less its delay), drawn on its highway. @type {number[]} */
   let lcMine = [];
+  /** This phone's delay as the TV judges it now (it is retuned after each bar), and its last tap. */
+  let lcCalib = 0, lcTapAt = 0;
   let lcBuzzKey = '';
   /**
    * The note highway (TV: notes slide in from the right; phone: they fall from the top). Each note
@@ -1205,6 +1225,7 @@
       return;
     }
     lcIdle = 0;
+    lcCheckAudio(s);
     const w = lcWhere(s, window.Rumpus.time.now());
     const nb = s.beats || 4;
     const dots = (/** @type {number} */ b) => Array.from({ length: nb }, (_, i) => (i === ((b % nb) + nb) % nb ? '●' : '○')).join(' ');
@@ -1250,7 +1271,7 @@
     for (let i = 0; i < lcTaps.length; i++) {
       const el = /** @type {HTMLElement} */ (lcTaps[i]);
       const own = el.dataset.lcLabel || '';
-      const txt = own || (w.mode === 'echo' || w.mode === 'clicks' ? 'TAP!' : w.mode === 'call' ? 'LISTEN…' : w.mode === 'count' ? 'GET READY' : '…');
+      const txt = own || (w.mode === 'echo' || w.mode === 'clicks' ? 'TAP!' : w.mode === 'call' ? 'LISTEN…' : w.mode === 'count' || w.mode === 'ready' ? 'GET READY' : '…');
       if (el.textContent !== txt) el.textContent = txt;
       el.classList.toggle('go', w.mode === 'echo' || w.mode === 'clicks');
     }
@@ -1304,6 +1325,7 @@
     player(s) {
       const g = s.gameState, you = s.you;
       lcSched = g.sched || null;
+      lcCalib = Number(you.calib) || 0;
       if (s.phase === 'lc-result') {
         const r = you.result;
         if (!r) return watchTv();
@@ -1316,21 +1338,25 @@
     bind(root, api) {
       const btn = /** @type {HTMLElement | null} */ (root.querySelector('.lc-tap'));
       if (!btn) return;
-      const calib = Number((api.state.you || {}).calib) || 0;
       const fb = /** @type {HTMLElement | null} */ (root.querySelector('.lc-fb'));
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        const t = window.Rumpus.time.now();
+        // When the finger landed, not when a busy page got to it.
+        const held = performance.now() - e.timeStamp;
+        const t = window.Rumpus.time.now() - (held > 0 && held < 500 ? held : 0);
+        // A second finger (or a bouncing one) is the same tap: the closest notes are 160 ms apart.
+        if (Math.abs(t - lcTapAt) < 60) return;
+        lcTapAt = t;
         api.send({ tap: t });
         if (lcSched && (!lcMine.length || lcMine[0] < lcSched.startAt - 1000)) lcMine = [];
-        lcMine.push(t);
+        lcMine.push(t - lcCalib);
         if (lcMine.length > 24) lcMine.shift();
         // Instant feedback on the phone itself (no round trip): judge against the nearest note of
         // the echo bar we're in, with this phone's measured delay — and a buzz you can feel.
         const s = lcSched;
         let kind = 'tap', label = '';
         if (s && s.phrases.length) {
-          const ct = t - calib;
+          const ct = t - lcCalib;
           const notes = s.phrases.flatMap((p) => p.steps.map((st) => p.echoAt + (st * s.barMs) / s.steps));
           const near = notes.reduce((a, b) => (Math.abs(b - ct) < Math.abs(a - ct) ? b : a), Infinity);
           const d = ct - near;
