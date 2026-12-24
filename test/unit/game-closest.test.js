@@ -18,13 +18,16 @@ function mk(n, score = 0) {
   return { game, room };
 }
 
-/** The game's own part of public/games.js (nothing on a page: only the HTML it returns). @returns {any} */
-function renderer() {
+/** The game's own part of public/games.js (nothing on a page: only the HTML it returns).
+ * @param {any} [page] a fake page for bind(): document, visualViewport @param {number[]} [scrolled] gets each scroll @returns {any} */
+function renderer(page = {}, scrolled = []) {
   const src = fs.readFileSync(path.join(ROOT, 'public/games.js'), 'utf8');
   const from = src.indexOf('const fmt ='), to = src.indexOf('// -----', from);
   assert.ok(from > 0 && to > from, 'Closest Cast is in games.js');
   /** @type {Record<string, any>} */ const reg = {};
   vm.runInNewContext(src.slice(from, to), {
+    window: { Rumpus: { answerText: require('../../public/answer-text.js') }, visualViewport: page.visualViewport, scrollBy: (/** @type {number} */ _x, /** @type {number} */ y) => scrolled.push(y) },
+    document: page.document || {},
     esc: String, av: () => '', roundTag: () => '', count: () => '', waiting: String, T: '',
     signed: (/** @type {number} */ n) => (n > 0 ? '+' + n : String(n)),
     register: (/** @type {string} */ id, /** @type {any} */ impl) => { reg[id] = impl; },
@@ -96,7 +99,7 @@ test('temperatures (and sub-zero answers) can be typed on an iPhone: a + / − b
   } finally { game.destroy(); }
   // The button flips the sign of what is typed.
   /** @type {Record<string, any>} */ const on = {};
-  const input = { value: '40', focus() {} };
+  const input = { value: '40', focus() {}, addEventListener() {} };
   const sign = { addEventListener: (/** @type {string} */ t, /** @type {any} */ fn) => { on[t] = fn; } };
   cg.bind({ querySelector: (/** @type {string} */ s) => (s === '[data-cg-sign]' ? sign : input) });
   on.click(); assert.strictEqual(input.value, '-40');
@@ -137,4 +140,66 @@ test('facts: no known wrong answers, and no fact asked twice in other words', ()
   only(/iPhone released/, 2007);
   assert.ok(!pool.some((q) => /river thames river/i.test(q.q)));
   assert.ok(!pool.some((q) => /^When was the first official international game played/.test(q.q)), 'which sport?');
+});
+
+/** The phone's guess screen, for bind(): the number box, a Double Down button and what the keyboard leaves.
+ * @param {string} value */
+function numberBox(value) {
+  /** @type {Record<string, any>} */ const on = {};
+  const listen = (/** @type {string} */ who) => (/** @type {string} */ t, /** @type {any} */ fn) => { on[`${who}.${t}`] = fn; };
+  const input = { value, selectionStart: value.length, selectionEnd: value.length, focus() {}, addEventListener: listen('input'),
+    setSelectionRange(/** @type {number} */ a, /** @type {number} */ b) { this.selectionStart = a; this.selectionEnd = b; } };
+  const dd = { addEventListener: listen('dd') };
+  const lock = { getBoundingClientRect: () => ({ bottom: 400 }) };
+  const root = { querySelector: (/** @type {string} */ s) => (s === '[data-cg-sign]' ? null : s === '[data-dd]' ? dd : /submit/.test(s) ? lock : input) };
+  const page = { document: { activeElement: /** @type {any} */ (input) },
+    visualViewport: { offsetTop: 0, height: 640, addEventListener: listen('vv'), removeEventListener() {} } };
+  return { input, on, root, page };
+}
+
+test('digits from a Persian, Arabic or full-width keyboard count: the box turns them into 0–9, and the TV reads them', () => {
+  const { parseGuess } = Closest;
+  assert.strictEqual(parseGuess('۴۲', 'en'), 42);
+  assert.strictEqual(parseGuess('٣٨٤٬٤٠٠', 'en'), 384400);
+  assert.strictEqual(parseGuess('-۳٫۵', 'en'), -3.5);
+  assert.strictEqual(parseGuess('４２', 'en'), 42);
+  // The phone: its pattern and Send's own check only know 0–9, so the box has to change them as they are typed.
+  const { input, on, root, page } = numberBox('۱۲٣٫۵４');
+  renderer(page).bind(root, { onCleanup() {} });
+  input.selectionStart = input.selectionEnd = 2;
+  on['input.input']();
+  assert.strictEqual(input.value, '123.54');
+  assert.strictEqual(input.selectionStart, 2, 'the caret stays where it was');
+});
+
+test('a guess on its way while the room skips the question is not counted on the next one', () => {
+  const { game } = mk(3);
+  try {
+    game.start();
+    game.skipQuestion();
+    assert.strictEqual(game.handleSubmit('p0', { number: '1912' }, { at: Date.now() - 80 }), false);
+    assert.strictEqual(game.guesses.size, 0, 'the new question is still open for them');
+    assert.notStrictEqual(game.handleSubmit('p0', { number: '7' }, { at: game.skippedAt + 1500 }), false);
+    assert.strictEqual(game.guesses.get('p0'), 7);
+  } finally { game.destroy(); }
+});
+
+// (Measured on a 360 px phone with the keyboard up and Double Down on offer: "Lock it in" was entirely under it.)
+test('typing a guess: "Lock it in" is scrolled out from under the keyboard, and Double Down keeps the keyboard open', () => {
+  const { on, root, page } = numberBox('42');
+  /** @type {number[]} */ const scrolled = [];
+  renderer(page, scrolled).bind(root, { onCleanup() {} });
+  on['vv.resize']();
+  assert.deepStrictEqual(scrolled, [], 'no keyboard: nothing moves');
+  page.visualViewport.height = 340;
+  on['vv.resize']();
+  assert.deepStrictEqual(scrolled, [72]);
+  let kept = 0;
+  const press = { preventDefault: () => { kept++; } };
+  on['dd.pointerdown'](press);
+  assert.strictEqual(kept, 1, 'the box keeps the focus');
+  page.document.activeElement = null;
+  on['dd.pointerdown'](press); on['vv.resize']();
+  assert.strictEqual(kept, 1, 'not typing: an ordinary press');
+  assert.strictEqual(scrolled.length, 1);
 });

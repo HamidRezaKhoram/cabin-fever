@@ -727,7 +727,7 @@
       if (s.phase === 'ml-vote') {
         if (you.voted) return waiting('Vote cast');
         return `${roundTag(g)}<h2 class="prompt">${esc(g.prompt)}</h2><div class="vote-list fill">` +
-          g.targets.map((/** @type {any} */ t) => sendBtn({ target: t.id }, av(t.nickname) + ' ' + esc(t.nickname) + (t.id === you.playerId ? ' (you)' : ''))).join('') +
+          g.targets.map((/** @type {any} */ t) => sendBtn({ target: t.id, q: `${g.round}.${g.skipSeq}` }, av(t.nickname) + ' ' + esc(t.nickname) + (t.id === you.playerId ? ' (you)' : ''))).join('') +
           '</div>';
       }
       return `<h1>${you.withCrowd ? `With the crowd! +${you.gained || 100}` : you.picked ? (g.result.winners.length ? 'Against the grain ✗' : 'No two of you agree!') : 'No vote'}</h1>
@@ -862,12 +862,32 @@
         <p class="prompt">Answer: ${fmt(g.result.answer)} ${esc(g.result.unit)}</p>
         ${m ? `<p>You said ${fmt(m.guess)}${m.gained ? ` — ${signed(m.gained)}` : ''}</p>` : ''}`;
     },
-    bind(root) {
-      const sign = /** @type {HTMLElement | null} */ (root.querySelector('[data-cg-sign]'));
+    bind(root, api) {
       const input = /** @type {HTMLInputElement | null} */ (root.querySelector('.number-form input'));
-      if (!sign || !input) return;
-      sign.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the keyboard open
-      sign.addEventListener('click', () => {
+      if (!input) return;
+      // An iPhone's number pad has no Enter key, and with Double Down on screen "Lock it in" ended up under the
+      // keyboard (+ / − too): while typing, scroll just enough to show them.
+      const vv = window.visualViewport;
+      const showLock = () => {
+        const lock = root.querySelector('[data-cg-sign]') || root.querySelector('.number-form [type=submit]'); // the last button
+        if (!vv || !lock || document.activeElement !== input) return;
+        const over = Math.ceil(lock.getBoundingClientRect().bottom + 12 - (vv.offsetTop + vv.height));
+        if (over > 0) window.scrollBy(0, over);
+      };
+      if (vv) {
+        vv.addEventListener('resize', showLock);
+        api.onCleanup(() => vv.removeEventListener('resize', showLock));
+      }
+      // Persian, Arabic… number pads type their own digits, which the box's pattern (and Send) don't know.
+      input.addEventListener('input', () => {
+        const v = window.Rumpus.answerText.digits(input.value), at = input.selectionStart;
+        if (v !== input.value) { input.value = v; input.setSelectionRange(at, at); }
+        showLock();
+      });
+      // A press on these while typing keeps the keyboard open.
+      const dd = root.querySelector('[data-dd]'), sign = root.querySelector('[data-cg-sign]');
+      for (const b of [dd, sign]) if (b) b.addEventListener('pointerdown', (e) => { if (document.activeElement === input) e.preventDefault(); });
+      if (sign) sign.addEventListener('click', () => {
         input.value = /^\s*[-\u2212]/.test(input.value) ? input.value.replace(/^\s*[-\u2212]/, '') : '-' + input.value.replace(/^\s*\+/, '');
         input.focus({ preventScroll: true });
       });

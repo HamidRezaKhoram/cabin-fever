@@ -102,10 +102,11 @@ class ImposterGame extends BaseGame {
     this.push();
   }
 
-  /** @param {string} id @param {Record<string, any>} payload @returns {boolean | void} `false` = turned down */
-  handleSubmit(id, payload) {
+  /** @param {string} id @param {Record<string, any>} payload @param {{ at: number | null }} [meta] @returns {boolean | void} `false` = turned down */
+  handleSubmit(id, payload, meta) {
     if (this.phase === 'imp-clue') {
       if (this.clues.has(id)) return;
+      if (this.madeBeforeSkip(meta)) return false; // a clue for the old word
       const clue = answerText(payload.text, 30);
       if (!clue) return false; // (refused: the phone gets its form back, not a "✓ Sent")
       this.clues.set(id, clue);
@@ -200,6 +201,7 @@ class ImposterGame extends BaseGame {
       // anything half-typed for the old word (skipSeq makes them redraw; pace votes start over).
       this.clearTimer();
       this.skipSeq = (this.skipSeq || 0) + 1;
+      this.skippedAt = Date.now();
       this.round -= 1;
       this.nextRound();
       return;
