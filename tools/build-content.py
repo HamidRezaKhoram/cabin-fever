@@ -195,6 +195,8 @@ cah = json.loads((VENDOR / 'cah.json').read_text()) if (VENDOR / 'cah.json').exi
 nhie = json.loads((VENDOR / 'never-have-i-ever.json').read_text()) if (VENDOR / 'never-have-i-ever.json').exists() else []
 
 # ----------------------------------------------------------------- CAH (official packs only)
+# The "Family Edition" pack holds a few cards that aren't: they play only with 18+ on.
+CAH_NOT_FAMILY = re.compile(r"\b(fuck\w*|bitch\w*|naked|nipples?|boob\w*|fetish|sexy|pubes|pearl necklace|waterboarding)\b", re.I)
 cah_black, cah_white = [], []
 if cah:
     for pack in cah['packs']:
@@ -207,15 +209,16 @@ if cah:
             # Skip instruction cards ("Instead of playing a card…") — they need house rules we don't have.
             if '____' not in text and not text.rstrip().endswith('?'):
                 continue
-            cah_black.append({'text': text, 'pick': b['pick'], 'a': not family, 'src': SRC_LABEL['cah']})
+            cah_black.append({'text': text, 'pick': b['pick'], 'a': not family or bool(CAH_NOT_FAMILY.search(text)), 'src': SRC_LABEL['cah']})
         for i in pack['white']:
-            cah_white.append({'text': clean(cah['white'][i]), 'a': not family, 'src': SRC_LABEL['cah']})
+            text = clean(cah['white'][i])
+            cah_white.append({'text': text, 'a': not family or bool(CAH_NOT_FAMILY.search(text)), 'src': SRC_LABEL['cah']})
     cah_black = dedupe(cah_black, lambda x: x['text'])
     cah_white = dedupe(cah_white, lambda x: x['text'])
     # Our original Campfire Quips prompts double as Rainy Day Cards prompt cards ("…: ____.").
     pf, pa = read_txt('punchline.txt')
     extra = [{'text': f'{t}: ____.', 'pick': 1, 'a': False} for t in pf] + [{'text': f'{t}: ____.', 'pick': 1, 'a': True} for t in pa]
-    write('cah-black', dedupe([b for b in cah_black if b['pick'] == 1] + extra, lambda x: x['text']), 1000)
+    write('cah-black', dedupe([b for b in cah_black if b['pick'] == 1 and len(b['text']) <= 200] + extra, lambda x: x['text']), 1000)
     write('cah-white', cah_white, 1000)
 
 # ----------------------------------------------------------------- Campfire Quips
