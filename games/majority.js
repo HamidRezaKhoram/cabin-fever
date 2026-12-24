@@ -197,13 +197,15 @@ class MajorityGame extends BaseGame {
       const tops = tally.map((n, i) => (n === most ? i : -1)).filter((i) => i >= 0);
       if (most > 0 && tops.length === 1) herdIx = tops;
     }
+    // An answer only leavers gave: no "×0" row. (After the count: the votes name cards by their number.)
+    herdIx = herdIx.filter((i) => auto[i].ids.length);
     /** @type {{ label: string, ids: string[], herd: boolean, labels: string[], votes: number }[]} */
     const list = [];
     if (herdIx.length) {
       const ids = herdIx.flatMap((i) => auto[i].ids);
       list.push({ label: auto[herdIx[0]].label, ids, herd: true, labels: herdIx.map((i) => auto[i].label), votes: Math.max(...herdIx.map((i) => tally[i])) });
     }
-    auto.forEach((g, i) => { if (!herdIx.includes(i)) list.push({ label: g.label, ids: g.ids, herd: false, labels: [g.label], votes: tally[i] }); });
+    auto.forEach((g, i) => { if (g.ids.length && !herdIx.includes(i)) list.push({ label: g.label, ids: g.ids, herd: false, labels: [g.label], votes: tally[i] }); });
     list.sort((a, b) => b.ids.length - a.ids.length || Number(b.herd) - Number(a.herd));
     const biggest = list.length ? list[0].ids.length : 0;
     /** @type {{ nickname: string, gained: number }[]} */
@@ -245,7 +247,11 @@ class MajorityGame extends BaseGame {
     this.push();
   }
 
-  onPlayerLeft() {
+  /** @param {string} id */
+  onPlayerLeft(id) {
+    // What they sent goes with them ("3 / 2 answers in", a bet paid to "(left)", a vote from nobody). The
+    // herd call's cards stay as they are: phones have them on screen, by number.
+    this.answers.delete(id); this.bets.delete(id); this.herdVotes.delete(id);
     if (this.phase === 'mr-answer' && this.room.players.size && this.allIn(this.answers) && this.allIn(this.bets)) this.reveal();
     else if (this.phase === 'mr-answer' && this.room.players.size) this.betWindow(); // the last answer left with them
     else if (this.phase === 'mr-herd' && this.room.players.size && this.allIn(this.herdVotes)) this.score();
