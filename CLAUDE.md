@@ -183,9 +183,11 @@ testing tools: `docs/design/testing-and-bots.md`. The short version:
   can't look up. A phone that knocks without a link → `cf:phone-stuck` → the TV offers "📶 Help phones find
   the TV" (`showLanAddress`: microphone permission makes Chrome show the real address; the mic is stopped
   at once). Tested end to end in `test/ui/pages.js` (Chrome with hiding on; `.local` candidates dropped).
-  The box shows by itself only until a phone has linked once in this TV tab (`stuckWatch` in `web/net.js`,
-  `cf.linked` in sessionStorage: later failures are phones that slept or reloaded) and never again after
-  "Not now"; ⚙ Settings → 📶 opens it any time (`cf:lan-help`).
+  Each phone is judged by itself (`stuckWatch` in `web/net.js`): one phone getting in must never hide another
+  that is stuck. Before any phone has linked in this TV tab (`cf.linked`) one failed attempt opens the box;
+  after that, two in a row by the same phone (one can be a phone that slept). It isn't shown while the
+  permission is there (asked each time: "Allow this time" runs out), nor after "Not now"; ⚙ Settings → 📶
+  opens it any time (`cf:lan-help`).
 - **The Deep End's answer judge** (`public/judge.js` → `judge-worker.js`, maths in `judge-core.js`): gte-small
   (34 MB, fetched with the voice into `tts/judge/`, shares `tts/ort/`) scores off-chart answers on the TV against
   each category's centre (`public/judge-centroids.json`, `tools/judge-centroids.js` — rerun after chart changes).

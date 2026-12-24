@@ -394,7 +394,7 @@ const { check, errors } = t;
     } finally { await safari.close(); }
   });
 
-  await check('an Android phone that can\'t see the TV\'s hidden (.local) address: told what to do, the TV offers 📶 (once; then from ⚙ Settings), then it gets in', async () => {
+  await check('an Android phone that can\'t see the TV\'s hidden (.local) address: told what to do, the TV offers 📶 even when another phone got in before (once; then from ⚙ Settings), then it gets in', async () => {
     // Chrome's default: its own address hidden behind a ".local" name, which a phone has to look up on
     // the network — like many Android phones, this container can't. (Fake mic: the TV's "Allow" works.)
     const hidden = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
@@ -412,6 +412,8 @@ const { check, errors } = t;
         };
       });
       await c.addInitScript(() => document.addEventListener('cf:phone-stuck', () => { const w = /** @type {any} */ (window); w.stuckSeen = (w.stuckSeen || 0) + 1; }));
+      // Another phone (an iPhone, say) has been in this TV tab: that once hid the stuck one for good.
+      await c.addInitScript(() => sessionStorage.setItem('cf.linked', '1'));
       const { tvP, ph } = await rtcRoom(c, 'Hana');
       // The phone finds the TV but no link opens: it says to press the TV's button.
       await ph.waitForFunction(() => /Help phones find the TV/.test((document.getElementById('join-error') || {}).textContent || ''), null, { timeout: 40000 }).catch(async (e) => {
@@ -438,8 +440,6 @@ const { check, errors } = t;
         await ph.click('#join-form button[type="submit"]').catch(() => {});
         await ph.waitForSelector('#game-view:not([hidden])', { timeout: 20000 });
       });
-      // A phone has got in: another failed attempt (a phone that slept or reloaded) is no longer reported.
-      assert.strictEqual(await tvP.evaluate(() => sessionStorage.getItem('cf.linked')), '1');
     } finally { await hidden.close(); }
   });
 

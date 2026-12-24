@@ -152,7 +152,7 @@ test('a phone can\'t send the TV its commands or fake link events (anyone online
   assert.deepStrictEqual(heard, ['player:submit', 'disconnect']);
 });
 
-// ---- "A phone can't reach the TV" (cf:phone-stuck): only while no phone has ever got in
+// ---- "A phone can't reach the TV" (cf:phone-stuck): each phone is judged by itself
 /** A TV listening through the fake PeerJS on a fake clock; knock() is a phone the broker introduces.
  * Like PeerJS 1.5.4, a connection that never opened says nothing when it is given up.
  * @param {import('node:test').TestContext} t */
@@ -212,4 +212,31 @@ test('without storage (blocked) the stuck check still works', (t) => {
   assert.equal(n, 1);
   w.knock(); w.linked(); w.knock(); t.mock.timers.tick(9000);
   assert.equal(n, 1);
+});
+
+test('one phone getting in does not hide another that is stuck (an iPhone first, then an Android)', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  delete global.sessionStorage;
+  let n = 0;
+  const w = stuckWatch(() => { n++; });
+  w.knock('android'); w.linked('iphone'); t.mock.timers.tick(9000);
+  assert.equal(n, 0, 'one failure can be a phone that slept');
+  w.knock('android'); t.mock.timers.tick(9000);
+  assert.equal(n, 1, 'it kept knocking: it is stuck');
+});
+
+test('after a TV reload (a phone had been in before), a phone that keeps failing is still reported; one that slept is not', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  global.sessionStorage = /** @type {any} */ ({ getItem: () => '1', setItem() {} });
+  try {
+    let n = 0;
+    const w = stuckWatch(() => { n++; });
+    w.knock('sleepy'); t.mock.timers.tick(9000);
+    w.knock('sleepy'); w.linked('sleepy'); t.mock.timers.tick(9000);
+    w.knock('sleepy'); t.mock.timers.tick(9000);
+    assert.equal(n, 0, 'getting in starts the count again');
+    w.knock('android'); t.mock.timers.tick(9000);
+    w.knock('android'); t.mock.timers.tick(9000);
+    assert.equal(n, 1);
+  } finally { delete global.sessionStorage; }
 });

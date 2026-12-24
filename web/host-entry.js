@@ -10,7 +10,7 @@
 'use strict';
 
 const fsShim = require('./shims/fs');
-const { Sock, pairWires, pickTransport, fastChannel, showLanAddress, guardPeer, PREFIX } = require('./net');
+const { Sock, pairWires, pickTransport, fastChannel, showLanAddress, lanAllowed, guardPeer, PREFIX } = require('./net');
 const { qrDataUrl } = require('./qr');
 const { offline } = require('./offline');
 
@@ -95,7 +95,6 @@ function listen(code, attempt = 0) {
   if (stopListening) stopListening();
   stopListening = transport.listen(code, (wire, path) => {
     const s = new Sock('phone-' + (++peerSeq));
-    if (lanAsking) closeLan(); // a phone got in: the TV can be reached after all
     guardPeer(s); // a phone's messages: no TV commands, no fake link events (web/net.js)
     core().connection(/** @type {any} */ (s));
     s.attach(wire);
@@ -217,20 +216,21 @@ addEventListener('storage', (e) => {
 /** @type {any} */ (window).io = io;
 
 // ---- Android phones that can't reach the TV (web/net.js showLanAddress)
-let lanShown = false;
-if (IS_TV) void showLanAddress(false).then((ok) => { lanShown = ok; });
+if (IS_TV) void showLanAddress(false);
 /** @type {HTMLElement | null} */
 let lanBox = null;
-/** The box was answered ("Not now", or the browser refused): it doesn't come back by itself. */
+/** "Not now", or the browser refused: the box doesn't come back by itself. */
 let lanAnswered = false;
-/** The box still waits for an answer (not showing how it went). */
-let lanAsking = false;
-function closeLan() { if (lanBox) lanBox.remove(); lanBox = null; lanAsking = false; }
+/** Puts away a box nobody answered once no phone has been stuck for a while (it got in, or gave up). A
+ * different phone getting in doesn't: the stuck one still needs the help. @type {ReturnType<typeof setTimeout> | null} */
+let lanIdle = null;
+const LAN_IDLE_MS = 60000;
+function stopLanIdle() { if (lanIdle) clearTimeout(lanIdle); lanIdle = null; }
+function closeLan() { stopLanIdle(); if (lanBox) lanBox.remove(); lanBox = null; }
 /** @param {boolean} asked opened from ⚙ Settings (not by a phone that failed) */
 function offerLan(asked) {
   if (lanBox) return;
   const box = lanBox = document.createElement('div');
-  lanAsking = true;
   box.className = 'lan-help retro-box';
   box.setAttribute('role', 'alert');
   box.innerHTML = `<p><b>${asked ? 'Can\'t get a phone in?' : 'A phone can\'t reach the TV.'}</b> Android phones often can't see this computer on the Wi-Fi.</p>
@@ -240,11 +240,10 @@ function offerLan(asked) {
   box.addEventListener('click', (e) => {
     const b = /** @type {HTMLElement | null} */ (e.target instanceof Element ? e.target.closest('[data-lan]') : null);
     if (!b || lanBox !== box) return;
-    lanAnswered = true;
-    if (b.dataset.lan !== 'allow') { closeLan(); return; }
-    lanAsking = false; // a phone getting in meanwhile must not take the answer away
+    if (b.dataset.lan !== 'allow') { lanAnswered = true; closeLan(); return; }
+    stopLanIdle(); // the browser's question can take a while: leave the box for the answer
     void showLanAddress(true).then((ok) => {
-      lanShown = ok;
+      lanAnswered = !ok;
       box.innerHTML = ok ? '<p>✓ Done — ask the phone to tap <b>Join</b> again.</p>' : '<p>The browser said no. Phones on the same Wi-Fi as the TV may still fail: try the Docker version, or another Wi-Fi.</p>';
       setTimeout(() => { if (lanBox === box) closeLan(); }, 6000);
     });
@@ -252,7 +251,14 @@ function offerLan(asked) {
   const first = /** @type {HTMLElement | null} */ (asked ? box.querySelector('[data-lan="allow"]') : null);
   if (first) first.focus(); // the remote carries on from here
 }
-document.addEventListener('cf:phone-stuck', () => { if (!lanShown && !lanAnswered && !secondTab) offerLan(false); });
+document.addEventListener('cf:phone-stuck', () => {
+  if (lanAnswered || secondTab) return;
+  void lanAllowed().then((ok) => {
+    if (ok || lanAnswered) return; // the address is already shown: this button wouldn't help
+    if (!lanBox) { offerLan(false); lanIdle = setTimeout(closeLan, LAN_IDLE_MS); }
+    else if (lanIdle) { clearTimeout(lanIdle); lanIdle = setTimeout(closeLan, LAN_IDLE_MS); }
+  });
+});
 document.addEventListener('cf:lan-help', () => offerLan(true));
 // Leaving the page: save the room as it is now, and free its name at the broker for the reload.
 addEventListener('pagehide', () => {

@@ -319,26 +319,40 @@ const LINKED_KEY = 'cf.linked';
 /**
  * Notices phones that can't reach the TV: the broker introduced them but no direct link opened — almost
  * always Android phones that can't look up the TV's hidden (".local") address (host-entry.js offers help).
- * Once any phone has got in, the TV can be reached: later failures are phones that slept, reloaded or
- * lost the Wi-Fi mid-attempt, so nothing is reported any more (help stays in ⚙ Settings). An attempt that
- * was given up can't be told apart any other way: PeerJS fires no 'close' for a link that never opened.
+ * Every phone counts for itself: an iPhone getting in says nothing about the Android phone next to it.
+ * A phone that slept or reloaded mid-attempt looks the same once (PeerJS fires no 'close' for a link that
+ * never opened), so when phones have got in before, a phone is stuck only at its second failure in a row.
+ * One that has been in since this page loaded can reach the TV: it is never reported.
  * @param {() => void} onStuck */
 function stuckWatch(onStuck) {
   let reached = false;
   try { reached = sessionStorage.getItem(LINKED_KEY) === '1'; } catch (e) { /* storage blocked */ }
-  /** @type {Set<ReturnType<typeof setTimeout>>} */
-  const waiting = new Set();
+  /** @type {Map<string, Set<ReturnType<typeof setTimeout>>>} */
+  const waiting = new Map();
+  /** Failures in a row, by phone. @type {Map<string, number>} */
+  const failed = new Map();
+  /** @type {Set<string>} */
+  const been = new Set();
   return {
-    /** A phone asked for a link. */
-    knock() {
-      if (reached) return;
-      const t = setTimeout(() => { waiting.delete(t); onStuck(); }, STUCK_MS);
-      waiting.add(t);
+    /** A phone asked for a link. @param {string} [id] the same for every attempt of one phone page */
+    knock(id = '') {
+      if (been.has(id)) return;
+      const mine = waiting.get(id) || new Set();
+      waiting.set(id, mine);
+      const t = setTimeout(() => {
+        mine.delete(t);
+        const n = (failed.get(id) || 0) + 1;
+        failed.set(id, n);
+        if (n >= (reached ? 2 : 1)) onStuck();
+      }, STUCK_MS);
+      mine.add(t);
     },
-    /** A phone's link opened. */
-    linked() {
-      waiting.forEach((t) => clearTimeout(t));
-      waiting.clear();
+    /** A phone's link opened. @param {string} [id] */
+    linked(id = '') {
+      (waiting.get(id) || new Set()).forEach((t) => clearTimeout(t));
+      waiting.delete(id);
+      failed.delete(id);
+      been.add(id);
       if (reached) return;
       reached = true;
       try { sessionStorage.setItem(LINKED_KEY, '1'); } catch (e) { /* storage blocked */ }
@@ -346,6 +360,11 @@ function stuckWatch(onStuck) {
   };
 }
 const sayStuck = () => { document.dispatchEvent(new CustomEvent('cf:phone-stuck')); };
+
+/** Is the microphone permission there right now? ("Allow this time" runs out, and can be taken back.) */
+async function lanAllowed() {
+  try { return (await navigator.permissions.query(/** @type {any} */ ({ name: 'microphone' }))).state === 'granted'; } catch (e) { return false; }
+}
 
 /**
  * Chrome hides this computer's Wi-Fi address in WebRTC behind a random "<id>.local" name, which other
@@ -358,10 +377,7 @@ async function showLanAddress(ask = false) {
   try {
     const md = navigator.mediaDevices;
     if (!md || !md.getUserMedia) return false;
-    if (!ask) {
-      const st = await navigator.permissions.query(/** @type {any} */ ({ name: 'microphone' }));
-      if (st.state !== 'granted') return false;
-    }
+    if (!ask && !await lanAllowed()) return false;
     const s = await md.getUserMedia({ audio: true });
     s.getTracks().forEach((t) => t.stop());
     return true;
@@ -397,8 +413,8 @@ function peerTransport() {
       const phones = stuckWatch(sayStuck);
       const peer = new PeerCtor(PREFIX + code, { config: { iceServers: iceServers() } });
       peer.on('connection', (/** @type {any} */ conn) => {
-        phones.knock();
-        conn.on('open', () => { phones.linked(); onConn(heartbeat(wrap(conn), { revive: true }), () => linkType(conn.peerConnection)); });
+        phones.knock(conn.peer); // the phone's own Peer id: kept from one attempt to the next
+        conn.on('open', () => { phones.linked(conn.peer); onConn(heartbeat(wrap(conn), { revive: true }), () => linkType(conn.peerConnection)); });
       });
       peer.on('error', (/** @type {any} */ e) => onError(String(e && e.type || e)));
       // Broker blip: stay reachable — but back off. Offline, every reconnect fails at once and
@@ -545,22 +561,24 @@ function rtcLocalTransport() {
     const t = setTimeout(() => res(pc.localDescription), 2000);
     pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(pc.localDescription); } });
   });
+  /** This page, over all its attempts (PeerJS: the phone's Peer id). */
+  const phone = Math.random().toString(36).slice(2);
   return {
     listen(code, onConn) {
       const phones = stuckWatch(sayStuck);
       const bc = new BroadcastChannel(PREFIX + 'rtc-' + code);
       /** @type {Map<string, RTCPeerConnection>} */ const pcs = new Map();
       bc.onmessage = async (e) => {
-        const { from, to, kind, data } = e.data || {};
+        const { from, to, kind, data, phone } = e.data || {};
         if (to !== 'tv') return;
         if (kind === 'offer') {
           const pc = new RTCPeerConnection();
           pcs.set(from, pc);
-          phones.knock();
+          phones.knock(phone);
           pc.ondatachannel = (ev) => {
             if (ev.channel.label !== 'main') return;
             const ch = ev.channel;
-            ch.onopen = () => { phones.linked(); onConn(heartbeat(wrap(ch, pc), { revive: true }), () => linkType(pc)); };
+            ch.onopen = () => { phones.linked(phone); onConn(heartbeat(wrap(ch, pc), { revive: true }), () => linkType(pc)); };
           };
           await pc.setRemoteDescription(data);
           await pc.setLocalDescription(await pc.createAnswer());
@@ -584,7 +602,7 @@ function rtcLocalTransport() {
         if (kind === 'answer' && data) { answered = true; void pc.setRemoteDescription(data).catch(() => {}); }
       };
       void pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => gathered(pc))
-        .then((d) => bc.postMessage({ from: me, to: 'tv', kind: 'offer', data: d && { type: d.type, sdp: d.sdp } }));
+        .then((d) => bc.postMessage({ from: me, to: 'tv', kind: 'offer', phone, data: d && { type: d.type, sdp: d.sdp } }));
     },
   };
 }
@@ -617,4 +635,4 @@ function guardPeer(s) {
   return s;
 }
 
-module.exports = { Sock, pairWires, pickTransport, heartbeat, fastChannel, chunker, peerTransport, stuckWatch, guardPeer, CHUNK, iceServers, showLanAddress, PREFIX, BEAT_MS, DEAD_MS, REVIVE_MS };
+module.exports = { Sock, pairWires, pickTransport, heartbeat, fastChannel, chunker, peerTransport, stuckWatch, guardPeer, CHUNK, iceServers, showLanAddress, lanAllowed, PREFIX, BEAT_MS, DEAD_MS, REVIVE_MS };
