@@ -107,6 +107,8 @@
     'The leader picks a crew; everyone votes; the crew secretly helps or sabotages': "Le chef choisit une équipe ; tout le monde vote ; l'équipe aide ou sabote en secret",
     'Three chores done: Cottagers win. Three ruined: Raccoons win': 'Trois corvées faites : les Chalétains gagnent. Trois ratées : les Ratons gagnent',
     'A storm is coming and some guests are raccoons in disguise. Pick crews, vote, sabotage — 10–15 min strategy.': 'Une tempête approche et certains invités sont des ratons déguisés. Équipes, votes, sabotage — stratégie de 10 à 15 min.',
+    'Tap the names you want, then send them.': 'Touche les noms que tu veux, puis envoie-les.', 'The crew is full: tap a picked name to take it off first.': 'L’équipe est complète : touche d’abord un nom choisi pour le retirer.',
+    'Put your finger in the ring': 'Mets ton doigt dans l’anneau',
     'Check your secret role': 'Regarde ton rôle secret', 'Send this crew?': 'Envoyer cette équipe ?', 'The crew is at work…': "L'équipe est au travail…", 'Who was a raccoon?': 'Qui était un raton ?',
     'Tilt your phone to glide (or drag on the circle)': 'Penche ton téléphone pour glisser (ou glisse le doigt dans le cercle)',
     'Catch fireflies, hog the moonbeam': 'Attrape les lucioles, accapare le reflet de lune', 'Then steer one raft together': 'Puis dirigez un seul radeau ensemble',

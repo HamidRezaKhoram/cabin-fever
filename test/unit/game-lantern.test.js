@@ -235,3 +235,27 @@ test('the rules don\'t promise four scenes: the TV menu offers two to six', () =
   const line = (/lantern: \['Tilt[^\n]*/.exec(read('host.js')) || [''])[0];
   assert.ok(line && !/\bfour\b/i.test(line), line);
 });
+
+test('phone: "You\'re IT" and "SPLASH" never move the pad (the patched screen got a new pad nobody listened to)', () => {
+  const p = phone();
+  const html = (/** @type {any} */ you) => String(p.games.lantern.player({ phase: 'll-play', gameState: { sceneName: 'Tag', world: [320, 180] }, you: { colour: 0, gained: 0, ...you } }));
+  // Patches match nodes by position: what stands before and after the pad must be the same nodes every time.
+  const nodes = (/** @type {string} */ h) => h.replace(/<p class="ll-status[^>]*>[^<]*<\/p>/, '<status>').replace(/>[^<]*[^<\s][^<]*</g, '>x<');
+  const plain = nodes(html({}));
+  assert.strictEqual(nodes(html({ it: true })), plain);
+  assert.strictEqual(nodes(html({ out: true })), plain);
+  assert.match(html({ it: true }), /ll-pad[\s\S]*IT! Bump/, 'said under the pad');
+});
+
+test('phone: a second finger lifting off the pad doesn\'t stop the boat', async () => {
+  const p = phone(), s = p.screen();
+  await s.pad.fire('pointerdown', { pointerId: 2, clientX: 100, clientY: 100 });
+  p.wait(300);
+  await s.pad.fire('pointerdown', { pointerId: 1, clientX: 200, clientY: 100 });
+  p.wait(300);
+  await s.pad.fire('pointerup', { pointerId: 2 });
+  assert.deepStrictEqual(p.last(), [1, 0]);
+  p.wait(300);
+  await s.pad.fire('pointerup', { pointerId: 1 });
+  assert.deepStrictEqual(p.last(), [0, 0]);
+});

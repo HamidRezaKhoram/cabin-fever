@@ -335,7 +335,7 @@ class MinigamesGame extends BaseGame {
       case 'roast': {
         const ms = Number(payload.hold);
         if (!Number.isFinite(ms) || ms < 0 || ms > 20000 || this.entries.has(id)) return;
-        if (ms > now - this.playStart + CLOCK_SLACK_MS) return; // held longer than the round has run
+        if (ms > now - this.playStart + CLOCK_SLACK_MS) return false; // held longer than the round has run
         this.entries.set(id, Math.round(ms));
         if (!this.maybeDone()) this.push();
         return;
@@ -346,7 +346,9 @@ class MinigamesGame extends BaseGame {
         const used = this.throws.get(id) || 0;
         // The throw time is the phone's, but it must be about now (not a perfect moment worked out
         // after the fact) and one at a time.
-        if (!Number.isFinite(at) || used >= 3 || at < this.playStart - 200 || at > now + CLOCK_SLACK_MS || at < now - 600) return;
+        if (used >= 3) return;
+        // (Turned down out loud: on a slow link the throw just vanished and the phone still had three left.)
+        if (!Number.isFinite(at) || at < this.playStart - 200 || at > now + CLOCK_SLACK_MS || at < now - 600) return false;
         const prev = this.throwAt.get(id);
         if (prev !== undefined && at - prev < THROW_GAP_MS) return;
         this.throwAt.set(id, at);
@@ -368,7 +370,7 @@ class MinigamesGame extends BaseGame {
         const i = Number(payload.swat);
         const bug = Number.isInteger(i) ? p.bugs[i] : null;
         if (!bug) return;
-        const t = now - this.playStart;
+        const t = now - lag - this.playStart; // (when the finger landed: the phone already showed it squashed)
         if (t < bug.at - 150 || t > bug.at + bug.life + 300) return; // it wasn't there
         const mine = this.swatted.get(id) || new Set();
         if (mine.has(i)) return;

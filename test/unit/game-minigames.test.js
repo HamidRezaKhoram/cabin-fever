@@ -24,12 +24,12 @@ function playMini(game, mini) { game.mini = mini; game.params = game.makeParams(
 
 /** The Olympics renderer from public/games.js, with a hand-driven 30 fps clock and page time. */
 function phonePage() {
-  const page = { t: 0, /** @type {((f: number) => void)[]} */ ticks: [], /** @type {Record<string, any>} */ games: {} };
+  const page = { t: 0, /** @type {any} */ state: null, /** @type {((f: number) => void)[]} */ ticks: [], /** @type {Record<string, any>} */ games: {} };
   const Rumpus = {
     esc: String, av: () => '', signed: String, scoredList: () => '', haptic: () => {}, hit: (/** @type {any} */ el) => el,
     register: (/** @type {string} */ id, /** @type {any} */ impl) => { page.games[id] = impl; },
     clock: { add: (/** @type {any} */ f) => { page.ticks.push(f); return () => {}; }, frame: () => 0 },
-    time: { now: () => page.t },
+    time: { now: () => page.t }, getState: () => page.state,
   };
   const window = { Rumpus, addEventListener: () => {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/games.js'), 'utf8'), {
@@ -164,4 +164,72 @@ test('Mosquito Swat: the tap hits the nearest mosquito, and a redrawn screen kee
   assert.strictEqual(label.textContent, '1 swatted');
   pad.fire('pointerdown', { clientX: 232, clientY: 200 }); // right on the second one
   assert.deepStrictEqual(sent.map((s) => s.payload), [{ swat: 1 }]);
+});
+
+test('Angle Match: an arm set but not locked when the clock runs out counts; an untouched dial sends nothing', () => {
+  const g = { mini: 'angle', sub: 'go', base: 0, target: 90, endsAt: 12000 };
+  const parts = () => ({ '[data-mg-aim]': Object.assign(el(), { dataset: { mgAim: 'angle' } }), '[data-mg-lock]': el(), '[data-mg-aimv]': el() });
+  const p = parts(), one = phone(g, p);
+  p['[data-mg-aim]'].fire('pointerdown', { clientX: 200, clientY: 0 }); // straight up
+  one.run(11000);
+  assert.strictEqual(one.sent.length, 0, 'time left: still theirs to change');
+  one.run(11900);
+  assert.deepStrictEqual(one.sent.map((s) => s.payload), [{ angle: 90 }]);
+  p['[data-mg-lock]'].fire('click');
+  assert.strictEqual(one.sent.length, 1, 'once');
+  const none = phone(g, parts());
+  none.run(11900);
+  assert.strictEqual(none.sent.length, 0);
+});
+
+test('Track the Ball: the end of the watching time doesn\'t lock an early guess; the end of the guessing time does', () => {
+  const p = { '[data-mg-aim]': Object.assign(el(), { dataset: { mgAim: 'track' } }), '[data-mg-lock]': el(), '[data-mg-aimv]': el() };
+  const { page, sent, run } = phone({ mini: 'track', sub: 'show', endsAt: 2000 }, p);
+  page.state = { gameState: { mini: 'track', sub: 'show', endsAt: 2000 } };
+  p['[data-mg-aim]'].fire('pointerdown', { clientX: 100, clientY: 10 });
+  run(1990);
+  assert.strictEqual(sent.length, 0);
+  page.state = { gameState: { mini: 'track', sub: 'guess', endsAt: 12000 } }; // the same screen, patched in place
+  run(11000);
+  assert.strictEqual(sent.length, 0);
+  run(11900);
+  assert.deepStrictEqual(sent.map((s) => s.payload), [{ track: 25 }]);
+});
+
+test('Dock Balance: a second finger that lifts leaves the first one counting', () => {
+  const pad = el(), label = el();
+  const { sent, run } = phone({ mini: 'balance', playStart: 0, endsAt: 12000, ax: 0, ay: 0, px: 0, py: 0, radius: 0.2 }, { '[data-mg-balance]': pad, '[data-mg-bal]': label });
+  pad.fire('pointerdown', { pointerId: 1, clientX: 200, clientY: 200 });
+  pad.fire('pointerdown', { pointerId: 2, clientX: 205, clientY: 200 });
+  pad.fire('pointerup', { pointerId: 2 });
+  run(11800);
+  assert.strictEqual(sent[sent.length - 1].payload.balance, 100);
+});
+
+test('Skip Stones: a throw that arrives too late is turned down, not swallowed; a bouncing finger throws once', () => withGame(2, {}, ({ game }) => {
+  playMini(game, 'skip');
+  game.playStart = Date.now() - 5000;
+  assert.strictEqual(game.handleSubmit('p0', { throw: Date.now() - 900 }), false);
+  assert.notStrictEqual(game.handleSubmit('p0', { throw: Date.now() }), false);
+  assert.strictEqual(game.throws.get('p0'), 1);
+  const btn = el(); btn.dataset.mg = 'skip';
+  const { page, sent } = phone({ mini: 'skip', playStart: 0, period: 1200, sweet: 0.5, zone: 0.1 }, { '[data-mg]': btn, '[data-mg-skip]': el() });
+  page.t = 1000; btn.fire('pointerdown'); page.t = 1080; btn.fire('pointerdown'); page.t = 1500; btn.fire('pointerdown');
+  assert.strictEqual(sent.length, 2);
+}));
+
+test('Mosquito Swat: a swat is timed from the finger, not from a slow link', () => withGame(2, {}, ({ game }) => {
+  playMini(game, 'swat');
+  const bug = game.params.bugs[0];
+  game.playStart = Date.now() - (bug.at + bug.life + 380); // it arrives 380 ms after the bug left…
+  game.handleSubmit('p0', { swat: 0 }, { at: Date.now() - 400 }); // …but was tapped while it was there
+  assert.strictEqual(game.raw('p0'), 1);
+}));
+
+test('Marshmallow Roast: a hold the TV turned down gives the button back', () => {
+  const btn = el(); btn.dataset.mg = 'roast';
+  const { page, sent } = phone({ mini: 'roast' }, { '[data-mg]': btn, '.mg-count': el() });
+  page.t = 100; btn.fire('pointerdown'); page.t = 900; btn.fire('pointerup');
+  if (sent[0].onResult) sent[0].onResult(false);
+  assert.strictEqual(btn.textContent, 'HOLD TO ROAST');
 });

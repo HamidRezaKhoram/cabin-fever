@@ -272,45 +272,45 @@
       if (s.phase === 'mg-result') return `<h1>${you.gained ? `+${you.gained}! 🎉` : 'Next one! 💪'}</h1>`;
       if (you.early) return g.mini === 'quickdraw' ? '<h1>SPLASH! 💦</h1><p>Too early!</p>' : g.mini === 'spot' ? '<h1>Wrong bird! 🦆</h1><p>That was a duck.</p>' : '<h1>Oops! ✗</h1><p>Not quite the right order.</p>';
       switch (g.mini) {
-        case 'tug': return `${badge}<button class="mg-big tap" data-mg="tap" data-haptic-own>TAP!</button><p class="mg-count" data-live>0</p>`;
+        case 'tug': return `${badge}<button class="mg-big tap pad-zone" data-mg="tap" data-haptic-own>TAP!</button><p class="mg-count" data-live>0</p>`;
         case 'quickdraw':
           if (you.done) return waiting('Tapped');
-          return `<button class="mg-big ${g.sub === 'go' ? 'go' : 'wait'}" data-mg="draw" data-haptic-own>${g.sub === 'go' ? 'GO!' : 'WAIT…'}</button>`;
+          return `<button class="mg-big pad-zone ${g.sub === 'go' ? 'go' : 'wait'}" data-mg="draw" data-haptic-own>${g.sub === 'go' ? 'GO!' : 'WAIT…'}</button>`;
         case 'fireflies':
           if (you.done) return waiting('Guess locked');
           return `<h2>${g.sub === 'show' ? 'Count the fireflies on the TV!' : 'How many fireflies?'}</h2><form class="number-form"><input name="number" inputmode="numeric" autocomplete="off" required><button type="submit">Lock it in</button></form>`;
         case 'roast':
           if (you.done) return waiting('Roasted');
-          return `<p class="mg-count">Let go at ${(g.target / 1000).toFixed(1)} s</p><button class="mg-big roast" data-mg="roast" data-haptic-own>HOLD TO ROAST</button>`;
+          return `<p class="mg-count">Let go at ${(g.target / 1000).toFixed(1)} s</p><button class="mg-big roast pad-zone" data-mg="roast" data-haptic-own>HOLD TO ROAST</button>`;
         case 'skip':
           if (you.done) return waiting(`${you.skips} skips`, 'Nice throwing!');
           return `<p class="mg-count">${you.lastSkips != null ? `Last throw: ${you.lastSkips} skip${you.lastSkips === 1 ? '' : 's'} · ` : ''}Total ${you.skips || 0}</p>
             <canvas class="mg-canvas mg-meter" data-mg-skip></canvas>
-            <button class="mg-big go" data-mg="skip" data-haptic-own>THROW! <small>(${3 - you.throws} left)</small></button>`;
+            <button class="mg-big go pad-zone" data-mg="skip" data-haptic-own>THROW! <small>(${3 - you.throws} left)</small></button>`;
         case 'spot':
           if (you.done) return waiting('Spotted!');
           return `<h2>Which spot is the loon in? (look at the TV)</h2><div class="spot-pad">${Array.from({ length: g.cells || 12 }, (_, i) => sendBtn({ cell: i }, String(i + 1), 'vote-btn spot-btn')).join('')}</div>`;
-        case 'swat': return `<p class="mg-count" data-mg-swats data-live>0 swatted</p><canvas class="mg-canvas mg-field" data-mg-swat></canvas>`;
+        case 'swat': return `<p class="mg-count" data-mg-swats data-live>0 swatted</p><canvas class="mg-canvas mg-field pad-zone" data-mg-swat></canvas>`;
         case 'balance':
           if (you.done) return waiting('Balanced');
-          return `<p class="mg-count" data-mg-bal data-live>Put your finger in the ring</p><canvas class="mg-canvas mg-field" data-mg-balance></canvas>`;
-        case 'paddle': return `${badge}<p class="mg-count" data-mg-strokes data-live>0 strokes</p><div class="paddle-pad"><button class="mg-big paddle" data-mg-side="L" data-haptic-own>⬅ LEFT</button><button class="mg-big paddle" data-mg-side="R" data-haptic-own>RIGHT ➡</button></div>`;
+          return `<p class="mg-count" data-mg-bal data-live>0% inside</p><canvas class="mg-canvas mg-field mg-hinted pad-zone" data-mg-balance></canvas><p class="hint">Put your finger in the ring</p>`;
+        case 'paddle': return `${badge}<p class="mg-count" data-mg-strokes data-live>0 strokes</p><div class="paddle-pad pad-zone"><button class="mg-big paddle" data-mg-side="L" data-haptic-own>⬅ LEFT</button><button class="mg-big paddle" data-mg-side="R" data-haptic-own>RIGHT ➡</button></div>`;
         case 'simon':
           if (you.done) return waiting('Sequence in');
           if (g.sub !== 'go') return watchTv('<p>Remember the colours of the sparks…</p>');
-          return `<p class="mg-count" data-mg-seq>${'○ '.repeat(g.length || 0)}</p><div class="simon-pad">${MG_COLOURS.map((c, i) => `<button class="mg-big simon" style="--c:${c}" data-mg-colour="${i}" data-haptic-own>${MG_COLOUR_NAMES[i]}</button>`).join('')}</div>`;
+          return `<p class="mg-count" data-mg-seq>${'○ '.repeat(g.length || 0)}</p><div class="simon-pad pad-zone">${MG_COLOURS.map((c, i) => `<button class="mg-big simon" style="--c:${c}" data-mg-colour="${i}" data-haptic-own>${MG_COLOUR_NAMES[i]}</button>`).join('')}</div>`;
         case 'track': case 'angle': case 'split': {
           if (you.done) return waiting('Locked in');
           const head = g.mini === 'track' ? '<h2>Where will the ball land?</h2>' : `<h2>${g.mini === 'angle' ? 'Make' : 'Cut at'} ${mgGoal(g, 'mg-goal-inline', 'b')}</h2>`;
           const ends = g.mini === 'track' ? ['0 m', '50 m', '100 m'] : g.mini === 'split' ? (g.flip ? ['1000', '', '1'] : ['1', '', '1000']) : null;
-          return `${head}<canvas class="mg-canvas mg-aim ${g.mini === 'angle' ? 'mg-aim-angle' : g.mini === 'split' ? 'mg-aim-split' : 'mg-aim-track'}" data-mg-aim="${g.mini}"></canvas>
+          return `${head}<canvas class="mg-canvas pad-zone mg-aim ${g.mini === 'angle' ? 'mg-aim-angle' : g.mini === 'split' ? 'mg-aim-split' : 'mg-aim-track'}" data-mg-aim="${g.mini}"></canvas>
             ${ends ? `<p class="mg-ends">${ends.map((e) => `<span>${e}</span>`).join('')}</p>` : ''}
             <p class="mg-count" data-mg-aimv>${g.mini === 'angle' ? 'Drag to swing the arm' : 'Tap where it goes'}</p>
             <button type="button" class="wide" data-mg-lock>Lock it in</button>`;
         }
         case 'stack':
           if (you.done) return waiting('Pile done');
-          return `<p class="mg-count" data-mg-height data-live>0 logs</p><canvas class="mg-canvas mg-field" data-mg-stack></canvas><p class="hint">Tap anywhere on the pile to drop the log</p>`;
+          return `<p class="mg-count" data-mg-height data-live>0 logs</p><canvas class="mg-canvas mg-field mg-hinted pad-zone" data-mg-stack></canvas><p class="hint">Tap anywhere on the pile to drop the log</p>`;
         default: return watchTv();
       }
     },
@@ -354,7 +354,7 @@
           btn.classList.remove('holding');
           label.textContent = `You held ${(ms / 1000).toFixed(2)} s`;
           window.Rumpus.haptic(25);
-          api.send({ hold: ms });
+          api.send({ hold: ms }, (/** @type {boolean} */ ok) => { if (!ok) btn.textContent = 'HOLD TO ROAST'; }); // (it said ROASTING… with nobody holding it)
         };
         btn.addEventListener('pointerup', release);
         btn.addEventListener('pointercancel', release);
@@ -368,7 +368,13 @@
           const x = mgSwing(now() - g.playStart, g.period) * w;
           c.fillStyle = '#fff'; c.fillRect(Math.round(x) - 3, 0, 6, h);
         }));
-        btn.addEventListener('pointerdown', (e) => { e.preventDefault(); window.Rumpus.haptic(20); api.send({ throw: now() }); });
+        let thrown = -1000;
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          if (performance.now() - thrown < 260) return; // a bouncing finger: the TV takes one throw per 250 ms
+          thrown = performance.now();
+          window.Rumpus.haptic(20); api.send({ throw: now() });
+        });
       }
       // Mosquito Swat: bugs appear on a schedule (server time); tap them while they're there.
       const swat = /** @type {HTMLCanvasElement | null} */ (root.querySelector('[data-mg-swat]'));
@@ -412,6 +418,8 @@
         const pct = () => (lastT > 0 ? Math.min(100, Math.round((100 * inside) / lastT)) : 0);
         /** @type {{ x: number, y: number } | null} */
         let finger = null;
+        /** Fingers on the pad, newest last: a second one that lifts leaves the other one counting. @type {Map<number, { x: number, y: number }>} */
+        const down = new Map();
         const label = /** @type {HTMLElement} */ (root.querySelector('[data-mg-bal]'));
         const ring = (/** @type {number} */ t) => ({ x: 0.5 + 0.32 * Math.sin((t / 1000) * g.ax + g.px), y: 0.5 + 0.32 * Math.sin((t / 1000) * g.ay + g.py) });
         const send = () => { if (sent) return; sent = true; api.send({ balance: pct() }); };
@@ -430,10 +438,10 @@
           if (!sent && frames && frames % 60 === 0) api.send({ balance: pct(), partial: true });
           if (g.endsAt && now() > g.endsAt - 400) send();
         }));
-        const move = (/** @type {PointerEvent} */ e) => { const r = bal.getBoundingClientRect(); finger = { x: e.clientX - r.left, y: e.clientY - r.top }; };
+        const move = (/** @type {PointerEvent} */ e) => { const r = bal.getBoundingClientRect(); finger = { x: e.clientX - r.left, y: e.clientY - r.top }; down.set(e.pointerId, finger); };
         bal.addEventListener('pointerdown', (e) => { e.preventDefault(); bal.setPointerCapture(e.pointerId); move(e); });
         bal.addEventListener('pointermove', move);
-        for (const lift of ['pointerup', 'pointercancel']) bal.addEventListener(lift, () => { finger = null; });
+        for (const lift of ['pointerup', 'pointercancel']) bal.addEventListener(lift, (e) => { down.delete(/** @type {PointerEvent} */ (e).pointerId); finger = [...down.values()].pop() || null; });
       }
       // Canoe Sprint: only LEFT/RIGHT alternation counts.
       const sides = root.querySelectorAll('[data-mg-side]');
@@ -492,11 +500,16 @@
         const kind = aim.dataset.mgAim || '';
         /** Strip: 0–1 along it. Angle: the arm's direction in degrees (counter-clockwise, 0 = right). @type {number | null} */
         let v = null;
-        let sent = false;
+        let sent = false, auto = false;
         const label = /** @type {HTMLElement} */ (root.querySelector('[data-mg-aimv]'));
         const base = Number(g.base) || 0;
         const rad = (/** @type {number} */ deg) => (deg * Math.PI) / 180;
         api.onCleanup(mgCanvas(aim, (c, w, h) => {
+          // Set but not locked when the clock runs out: it counts, like the log pile and the ring (it was thrown away).
+          // (The state is read now, not at bind: Track the Ball's guessing time starts on this same screen.)
+          const st = window.Rumpus.getState && window.Rumpus.getState();
+          const cur = (st && st.gameState) || g;
+          if (!auto && cur.sub !== 'show' && cur.endsAt && now() > cur.endsAt - 400) { auto = true; lockIn(); }
           if (kind === 'angle') {
             c.fillStyle = '#13284a'; c.fillRect(0, 0, w, h);
             const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.44;
@@ -517,6 +530,15 @@
           }
           if (v !== null) { const x = Math.round(v * w); c.fillStyle = kind === 'track' ? '#ffd23f' : '#ff5e5e'; c.fillRect(x - 3, 0, 6, h); }
         }));
+        const lockIn = () => {
+          if (sent || v === null) return;
+          const value = kind === 'track' ? Math.round(v * 1000) / 10
+            : kind === 'split' ? (g.flip ? 1000 - Math.round(v * 999) : 1 + Math.round(v * 999))
+              : Math.round(mgBetween(base, v));
+          sent = true;
+          window.Rumpus.haptic(20);
+          api.send({ [kind]: value }, (/** @type {boolean} */ ok) => { if (!ok) sent = false; }); // a failed send stays retryable
+        };
         let buzzed = 0;
         const set = (/** @type {PointerEvent} */ e) => {
           if (sent) return;
@@ -533,12 +555,7 @@
         lock.addEventListener('click', () => {
           if (sent) return;
           if (v === null) { label.textContent = kind === 'angle' ? 'Drag on the dial first' : 'Tap the pad first'; window.Rumpus.haptic([10, 40, 10]); return; }
-          const value = kind === 'track' ? Math.round(v * 1000) / 10
-            : kind === 'split' ? (g.flip ? 1000 - Math.round(v * 999) : 1 + Math.round(v * 999))
-              : Math.round(mgBetween(base, v));
-          sent = true;
-          window.Rumpus.haptic(20);
-          api.send({ [kind]: value }, (/** @type {boolean} */ ok) => { if (!ok) sent = false; }); // a failed send stays retryable
+          lockIn();
         });
       }
       // Woodpile Stack: a log slides back and forth; tap to drop it; the overhang is cut off.
@@ -1344,7 +1361,7 @@
       }
       if (s.phase === 'lc-compose' && !you.isCaller) return watchTv(`<p>${esc(g.composer)} is writing a call — get ready to echo it!</p>`);
       const sub = s.phase === 'lc-tune' ? 'Tap along with the clicks' : s.phase === 'lc-compose' ? 'Count-in, then tap your own rhythm for one bar!' : you.isCaller ? 'Your call! Echo it with everyone — you also score for every note they get right 🎤' : 'Listen to the call on the TV, then tap it back';
-      return `<p class="hint">${sub}</p><canvas class="lc-hwy" data-live aria-hidden="true"></canvas><button class="mg-big lc-tap" data-live data-lc-label="" aria-label="Tap on the beat" data-haptic-own>TAP!</button><p class="lc-fb" data-live aria-live="off"></p>`;
+      return `<p class="hint">${sub}</p><canvas class="lc-hwy" data-live aria-hidden="true"></canvas><button class="mg-big lc-tap pad-zone" data-live data-lc-label="" aria-label="Tap on the beat" data-haptic-own>TAP!</button><p class="lc-fb" data-live aria-live="off"></p>`;
     },
     bind(root, api) {
       const btn = /** @type {HTMLElement | null} */ (root.querySelector('.lc-tap'));
@@ -1569,11 +1586,14 @@
         const ang = Math.atan2(you.target[1] - you.pos[1], you.target[0] - you.pos[0]) * 180 / Math.PI;
         arrow = `<span class="ll-arrow" style="transform:rotate(${Math.round(ang / 15) * 15}deg)">➤</span>`;
       }
+      // Always there (empty when there is nothing to say) and under the pad: a line that came and went above it
+      // shifted the pad's place, and the patched screen got a new pad that listened to nobody: the boat was stuck.
       const status = you.out ? '<p class="ll-status out">💦 SPLASH! You fell off the pad — cheer the others on</p>'
-        : you.it ? '<p class="ll-status it">🔴 You\'re IT! Bump someone to pass it on</p>' : '';
-      return `<p class="round-tag">${esc(g.sceneName)}</p>${status}
+        : you.it ? '<p class="ll-status it">🔴 You\'re IT! Bump someone to pass it on</p>' : '<p class="ll-status"></p>';
+      return `<p class="round-tag">${esc(g.sceneName)}</p>
         <p class="ll-you" style="--c:${colour}">⛵ Your boat · <b>${you.gained}</b> pts ${arrow}</p>
-        <div class="ll-pad" data-live style="--c:${colour}"><div class="ll-knob"></div></div>
+        <div class="ll-pad pad-zone" data-live style="--c:${colour}"><div class="ll-knob"></div></div>
+        ${status}
         <div class="ll-modes">
           ${tiltAvail ? `<button class="ghost-btn" data-ll="tilt">${llTiltLabel()}</button>`
             : link ? `<a class="ghost-btn" href="${esc(link)}">📱 Use tilt (opens the secure link)</a>` : ''}
@@ -1607,14 +1627,18 @@
         llCtl.vec = m > 1 ? [x / m, y / m] : [x, y];
         show(); llSend(steer);
       };
-      pad.addEventListener('pointerdown', (e) => { e.preventDefault(); pad.setPointerCapture(e.pointerId); fromPointer(e); });
+      /** The finger that steers (the newest): another one resting on or lifting off the pad changes nothing. */
+      let finger = -1;
+      pad.addEventListener('pointerdown', (e) => { e.preventDefault(); finger = e.pointerId; pad.setPointerCapture(e.pointerId); fromPointer(e); });
       pad.addEventListener('pointermove', (e) => {
         if (!e.buttons && e.pointerType !== 'touch') return;
+        if (finger >= 0 && e.pointerId !== finger) return;
+        finger = e.pointerId;
         // (A finger held down since the last scene reaches this new pad without a pointerdown.)
         if (!pad.hasPointerCapture(e.pointerId)) pad.setPointerCapture(e.pointerId);
         fromPointer(e);
       });
-      const stop = () => { if (llCtl.mode === 'touch') { llCtl.vec = [0, 0]; show(); llCtl.sentAt = 0; llSend(steer); } };
+      const stop = (/** @type {Event} */ e) => { if (finger >= 0 && /** @type {PointerEvent} */ (e).pointerId !== finger) return; finger = -1; if (llCtl.mode === 'touch') { llCtl.vec = [0, 0]; show(); llCtl.sentAt = 0; llSend(steer); } };
       pad.addEventListener('pointerup', stop); pad.addEventListener('pointercancel', stop);
       // Tilt: beta (front/back) and gamma (left/right), relative to how you held it when you turned it on.
       /** @param {DeviceOrientationEvent} e */
@@ -1699,6 +1723,7 @@
   /** Phone: the crew the leader is building (kept across re-renders). @type {Set<string>} */
   const stPick = new Set();
   let stPickKey = '';
+  const ST_PICK_HINT = 'Tap the names you want, then send them.';
 
   register('storm', {
     host(s) {
@@ -1750,7 +1775,7 @@
         return `<h2>🏮 You lead! Pick ${g.crewSize} for “${esc(g.choreNames[g.choreIndex])}”</h2>
           <p class="hint">${esc(g.event.name)}: ${esc(g.event.desc)}</p>
           <div class="vote-list storm-pick">${you.candidates.map((/** @type {{ id: string, nickname: string }} */ c) => `<button type="button" class="vote-btn" data-st-pick="${esc(c.id)}" aria-pressed="${stPick.has(c.id)}">${av(c.nickname)} ${esc(c.nickname)}</button>`).join('')}</div>
-          <button type="button" class="wide" data-st-send ${stPick.size === g.crewSize ? '' : 'disabled'}>Send this crew (${stPick.size}/${g.crewSize})</button>${peek}${snoop}${card}`;
+          <p class="hint" data-st-hint>${ST_PICK_HINT}</p><button type="button" class="wide" data-st-send ${stPick.size === g.crewSize ? '' : 'disabled'}>Send this crew (${stPick.size}/${g.crewSize})</button>${peek}${snoop}${card}`;
       }
       if (s.phase === 'st-vote') return you.voted ? waiting('Vote in') + card : `<h2>Send this crew?</h2><p>${g.crew.map(esc).join(', ')}</p>
           <div class="vote-list storm-yesno">${sendBtn({ vote: true }, '✔ Yes')}${sendBtn({ vote: false }, '✘ No')}</div>${card}`;
@@ -1782,14 +1807,22 @@
       });
       const sendBtnEl = /** @type {HTMLButtonElement | null} */ (root.querySelector('[data-st-send]'));
       const crewSize = () => (api.state.gameState && api.state.gameState.crewSize) || 0;
+      const hint = /** @type {HTMLElement | null} */ (root.querySelector('[data-st-hint]'));
       const refresh = () => {
+        if (hint) hint.textContent = ST_PICK_HINT;
         root.querySelectorAll('[data-st-pick]').forEach((b) => b.setAttribute('aria-pressed', String(stPick.has(/** @type {HTMLElement} */ (b).dataset.stPick || ''))));
         if (sendBtnEl) { sendBtnEl.disabled = stPick.size !== crewSize(); sendBtnEl.textContent = `Send this crew (${stPick.size}/${crewSize()})`; }
       };
       root.querySelectorAll('[data-st-pick]').forEach((b) => b.addEventListener('click', () => {
         const id = /** @type {HTMLElement} */ (b).dataset.stPick || '';
-        if (stPick.has(id)) stPick.delete(id); else if (stPick.size < crewSize()) stPick.add(id);
+        const full = !stPick.has(id) && stPick.size >= crewSize();
+        if (stPick.has(id)) stPick.delete(id); else if (!full) stPick.add(id);
         refresh();
+        if (!full) return;
+        // One name too many: say why nothing was picked (the tap looked dead).
+        if (hint) hint.textContent = 'The crew is full: tap a picked name to take it off first.';
+        b.classList.remove('nope'); void (/** @type {HTMLElement} */ (b).offsetWidth); b.classList.add('nope');
+        window.Rumpus.haptic([10, 40, 10]);
       }));
       if (sendBtnEl) sendBtnEl.addEventListener('click', () => api.send({ crew: [...stPick] }));
       root.querySelectorAll('[data-st-card]').forEach((b) => b.addEventListener('click', () => {

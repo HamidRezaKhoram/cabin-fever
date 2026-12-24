@@ -413,7 +413,7 @@ class StormGame extends BaseGame {
       // The cottage won: raccoons don't accuse, they try to unmask the Lookout.
       if (this.hunting(id)) this.unmask.set(id, who); else this.accusations.set(id, who);
       if (this.accuseDone()) this.final(); else this.push();
-    }
+    } else if (typeof payload.snoop === 'string' && !this.used.has(id)) return false; // too late for this chore: the power isn't spent
   }
 
   /** When the Snoop may look at the last chore's cards: once they have flipped, until the next vote. */
