@@ -631,10 +631,10 @@
       const row = you.row;
       const head = !row || row.tier === null ? `<h1>${row && row.text ? 'Belly flop! 💦' : 'You stayed on the dock'}</h1><p>${row && row.note ? esc(row.note) : 'Dive in next time!'}</p>`
         : `<h1>${esc(row.tierName)}! ${row.m} m 🤿</h1><p class="prompt">“${esc(row.text)}” · +${row.gained}</p>${row.note ? `<p>${esc(row.note)}</p>` : ''}`;
-      // 🤯 on the others' answers while the dives play (+25 each to them).
+      // 🤯 on the others' answers while the dives play (+25 each to them, × the stakes).
       const others = ((g.result || {}).rows || []).filter((/** @type {any} */ r) => r.text && r.id !== you.playerId);
       const wowed = new Set(you.wowed || []);
-      return head + (others.length ? `<p class="hint">Never heard of it? 🤯 gives them +25</p><div class="vote-list fill dd-wows">${others.map((/** @type {any} */ r) =>
+      return head + (others.length ? `<p class="hint">Never heard of it? 🤯 gives them +${25 * (g.multiplier || 1)}</p><div class="vote-list fill dd-wows">${others.map((/** @type {any} */ r) =>
         `<button class="vote-btn" data-send="${esc(JSON.stringify({ wow: r.id }))}" aria-pressed="${wowed.has(r.id)}" ${wowed.has(r.id) ? 'disabled' : ''}>🤯 “${esc(r.text)}”</button>`).join('')}</div>` : '');
     },
   });

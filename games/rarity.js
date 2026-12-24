@@ -38,10 +38,20 @@ function zipf(text) {
   const ws = wordsOf(text);
   if (!ws.length) return null;
   if (!list.size) return ZIPF.known;
-  // A plural the list doesn't have counts as its singular ("beagles" → "beagle").
-  const z = (/** @type {string} */ w) => list.get(w) ?? (w.length > 3 && w.endsWith('s') ? list.get(w.slice(0, -1)) : undefined) ?? ZIPF.rare;
+  // A plural the list doesn't have counts as its singular ("beagles" → "beagle", "finches" → "finch", "canaries" → "canary").
+  const z = (/** @type {string} */ w) => list.get(w)
+    ?? (w.length > 3 && w.endsWith('s') ? list.get(w.slice(0, -1)) : undefined)
+    ?? (w.length > 4 && w.endsWith('ies') ? list.get(w.slice(0, -3) + 'y') : undefined)
+    ?? (w.length > 4 && w.endsWith('es') ? list.get(w.slice(0, -2)) : undefined) ?? ZIPF.rare;
   const inv = ws.reduce((sum, w) => sum + 10 ** -z(w), 0);
   return -Math.log10(inv);
+}
+
+/** Is the whole answer one everyday English word, spelled right (or its plural)? @param {string} text */
+function isWord(text) {
+  if (!load().size || !/^\p{L}+$/u.test(text.trim())) return false;
+  const z = zipf(text);
+  return z !== null && z >= 3;
 }
 
 /** How deep an accepted off-chart answer dives: 2 (Weed Bed) for everyday words, 3 (Drop-off) for
@@ -53,4 +63,4 @@ function offChartTier(text) {
   return z >= 4 ? 2 : z >= 3 ? 3 : 4;
 }
 
-module.exports = { zipf, offChartTier, wordsOf };
+module.exports = { zipf, isWord, offChartTier, wordsOf };
