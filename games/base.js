@@ -13,6 +13,9 @@ const flow = require('./flow');
 const { makeRng, newSeed } = require('./rng');
 const { roundsFor, timerScaleFor } = require('./play-options');
 
+/** A phone gone this long no longer holds the room up (its seat is kept much longer: core/rooms.js). */
+const AWAY_MS = parseInt(process.env.RUMPUS_AWAY_MS || '20000', 10);
+
 const CONTENT_DIR = process.env.RUMPUS_CONTENT_DIR || path.join(__dirname, '..', 'content');
 
 // Merge a built-in list with an optional content/<name>.json array, so people
@@ -173,6 +176,7 @@ class BaseGame {
   // Returns the points actually awarded (after the final-round multiplier).
   /** @param {string} id @param {number} pts */
   award(id, pts) {
+    if (this.phase === 'gameover') return 0; // a late timer (a Loon Call bar) mustn't move the final scores
     const p = this.room.players.get(id);
     const real = pts * this.mult();
     if (p) p.score += real;
@@ -198,12 +202,20 @@ class BaseGame {
     return this.targetIds().includes(id);
   }
 
+  /** Who the room waits for: everyone but phones gone for AWAY_MS or more (their seat, and their answer
+   * if they are back in time, still count). Everybody away: everyone, so the clock runs as usual. */
+  waitingIds() {
+    const all = [...this.room.players.values()];
+    const here = all.filter((p) => p.connected !== false || !p.awayAt || Date.now() - p.awayAt < AWAY_MS);
+    return (here.some((p) => p.connected !== false) ? here : all).map((p) => p.id);
+  }
+
   // True once every *currently present* player has an entry in `set` (a Map/Set
   // keyed by playerId), optionally excluding some ids.
   /** @param {{ has(id: string): boolean }} set @param {string[]} [exclude] */
   allIn(set, exclude = []) {
     const ex = new Set(exclude);
-    return this.playerIds().every((id) => ex.has(id) || set.has(id));
+    return this.waitingIds().every((id) => ex.has(id) || set.has(id));
   }
 
   /** Final order. Ties share the better placing (900, 900, 100 → 1st, 1st, 3rd), like night points. */
@@ -216,6 +228,7 @@ class BaseGame {
   }
 
   gameOver() {
+    if (this.phase === 'gameover') return; // (again would cancel the lineup's timer to the next game)
     this.phase = 'gameover';
     this.clearTimer();
     this.push();
@@ -261,4 +274,4 @@ class BaseGame {
   }
 }
 
-module.exports = { BaseGame, loadContent, cleanText, answerText, guarded };
+module.exports = { BaseGame, AWAY_MS, loadContent, cleanText, answerText, guarded };

@@ -99,7 +99,8 @@ function mask(text) {
 function isBanned(item) {
   const re = bannedRe();
   if (!re) return false;
-  return re.test(JSON.stringify(item));
+  // What people read, not the field names, ids or sources (banning "answer" matched every question).
+  return re.test(JSON.stringify(Object.entries(item).filter(([k]) => k !== 'id' && k !== 'src').map(([, v]) => v)));
 }
 
 /** @param {string} pool @param {string} id @param {boolean} off */

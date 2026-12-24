@@ -32,6 +32,9 @@ interface Player {
   /** "Leave me out": can't be voted for in who's-most-likely or sent Crush notes/dates (feel-plan.md §4). */
   shy?: boolean;
   dropTimer?: NodeJS.Timeout | null;
+  /** When the phone dropped (null = here), and the check once it has been gone too long to wait for. */
+  awayAt?: number | null;
+  awayTimer?: NodeJS.Timeout | null;
   lastReact?: number;
   /** Test bot (driven by games/bot-brain.js). */
   bot?: boolean;
