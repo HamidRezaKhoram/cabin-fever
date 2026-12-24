@@ -50,6 +50,35 @@ function walk(dir) {
   return out;
 }
 
+/** The narrator's classic voice (public/robot-worker.js): espeak-ng in WebAssembly, cut down from 24 MB for
+ * 100+ languages to English and French (0.9 MB). In robot/, not tts/: it is one of the game's own files,
+ * saved before the TV's loading bar is done. */
+function robotVoice() {
+  const js = require.resolve('@echogarden/espeak-ng-emscripten');
+  const dir = path.dirname(js);
+  const code = fs.readFileSync(js, 'utf8');
+  const data = fs.readFileSync(path.join(dir, 'espeak-ng.data'));
+  const m = /loadPackage\(\{files:(\[.*?\]),remote_package_size:(\d+)\}\)/.exec(code);
+  if (!m || Number(m[2]) !== data.length) throw new Error('espeak-ng.js: file list not found (package changed?)');
+  const KEEP = /\/(phon[a-z]+|intonations|en_dict|fr_dict|lang\/gmw\/en[^/]*|lang\/roa\/fr[^/]*|voices\/!v\/(m3|f2))$/;
+  /** @type {{ filename: string, start: number, end: number }[]} */
+  const files = [];
+  /** @type {Buffer[]} */
+  const parts = [];
+  let at = 0;
+  for (const f of m[1].matchAll(/filename:"([^"]+)",start:(\d+),end:(\d+)/g)) {
+    if (!KEEP.test(f[1])) continue;
+    const part = data.subarray(Number(f[2]), Number(f[3]));
+    files.push({ filename: f[1], start: at, end: at + part.length });
+    parts.push(part);
+    at += part.length;
+  }
+  if (files.length < 10) throw new Error('espeak-ng.data: voices not found');
+  write(path.join(OUT, 'robot', 'espeak-ng.js'), code.replace(m[0], () => `loadPackage(${JSON.stringify({ files, remote_package_size: at })})`));
+  write(path.join(OUT, 'robot', 'espeak-ng.data'), Buffer.concat(parts));
+  write(path.join(OUT, 'robot', 'COPYING'), fs.readFileSync(path.join(dir, 'COPYING')));
+}
+
 async function main() {
   // Empty the folder (it may be a mount point, so keep the folder itself).
   mkdirp(OUT);
@@ -103,8 +132,10 @@ async function main() {
   const FILE_FOR = /** @type {Record<string, string>} */ ({ fp32: 'model.onnx', uint8: 'model_uint8.onnx', q8: 'model_quantized.onnx' });
   const keep = hasVoice ? FILE_FOR[require('../core/voice').dtypeOf(voice)] : '';
   if (hasVoice) fs.cpSync(voice, path.join(OUT, 'tts'), { recursive: true, filter: (src) => !src.endsWith('.onnx') || path.basename(src) === keep || src.includes(`${path.sep}judge${path.sep}`) });
-  else console.warn('narrator voice not fetched (node tools/fetch-kokoro.js): the browser voice will be used');
+  else console.warn('narrator voice not fetched (node tools/fetch-kokoro.js): the classic robot voice will be used');
   write(path.join(OUT, 'api', 'voice'), JSON.stringify({ available: hasVoice, server: false, dtype: hasVoice ? require('../core/voice').dtypeOf(voice) : null }));
+
+  robotVoice();
 
   // 3. Content pools in one file (preloaded into the browser stand-in for fs).
   /** @type {Record<string, string>} */

@@ -148,6 +148,9 @@ function narrateIntro(gameId) {
 /** @type {number[]} */
 let voiceTimers = [];
 let voiceKey = '';
+let voiceRun = 0;
+/** A later line of the same screen (and the first one after the title card) lets the line before it finish, this long at most. */
+const FINISH_MS = 3500;
 /** @type {string | null} */
 let voiceLine = null;
 /** Say what this screen says (public/narrate.js): once when it appears, again when its line changes (the next
@@ -158,14 +161,22 @@ function narrateScreen(st, key, fresh) {
   if (fresh) lastSpoken = ''; // the same opening line is said again in the next game
   const text = narration.line(st, lastAwards);
   if (key === voiceKey && text === voiceLine) return;
+  if (key !== voiceKey && st.phase === 'lobby') host.stop(); // the game was ended: he doesn't go on over the menu
   voiceKey = key; voiceLine = text;
   voiceTimers.forEach((t) => clearTimeout(t));
+  const run = ++voiceRun;
   // While the title card is up its own line is playing: the screen's line follows it.
   const wait = Math.max(0, introUntil - Date.now());
   const all = [...(text ? [{ at: 0, text }] : []), ...narration.steps(st)].filter((x) => x.text !== lastSpoken);
   if (all.length && wait + all[0].at > 0) void host.prepare(all[0].text);
   // (40 ms: never in the same task as the screen change — one long freeze on a slow TV.)
-  voiceTimers = all.map((x) => window.setTimeout(() => { lastSpoken = x.text; host.say(x.text); }, Math.max(40, wait + x.at)));
+  /** @param {string} t @param {number} until */
+  const speak = (t, until) => {
+    if (run !== voiceRun) return; // another screen
+    if (Date.now() < until && host.speaking()) { setTimeout(() => speak(t, until), 100); return; }
+    lastSpoken = t; host.say(t);
+  };
+  voiceTimers = all.map((x) => window.setTimeout(() => speak(x.text, wait || x.at ? Date.now() + FINISH_MS : 0), Math.max(40, wait + x.at)));
 }
 /** When the current intro card goes away (showIntro). */
 let introUntil = 0;

@@ -705,13 +705,18 @@
   function setIntensity(n) { intensity = n; }
 
   // Briefly lower the music so a reveal sting cuts through.
+  // A short duck inside a longer one (a sting while Rocco talks) goes back to the longer one, not to full volume.
+  let duckEnd = 0, duckLevel = 1;
   /** @param {number} [ms] @param {number} [level] */
   function duck(ms = 1200, level = 0.35) {
     if (!ctx) return;
     const t = ctx.currentTime;
     duckGain.gain.cancelScheduledValues(t);
     duckGain.gain.setTargetAtTime(level, t, 0.04);
-    duckGain.gain.setTargetAtTime(1, t + ms / 1000, 0.25);
+    const end = t + ms / 1000;
+    if (duckEnd > end) duckGain.gain.setTargetAtTime(duckLevel, end, 0.1);
+    else { duckEnd = end; duckLevel = level; }
+    duckGain.gain.setTargetAtTime(1, duckEnd, 0.25);
   }
 
   /** @param {string} kind @param {number} v */

@@ -165,14 +165,19 @@ function tv() {
   const said = [];
   /** @type {Map<number, { at: number, fn: () => void }>} */
   const timers = new Map();
-  let now = 1000, id = 0;
+  let now = 1000, id = 0, busyUntil = 0, stops = 0;
+  const later = (/** @type {() => void} */ fn, /** @type {number} */ ms) => { timers.set(++id, { at: now + ms, fn }); return id; };
   const ctx = vm.createContext({
     Date: { now: () => now }, clearTimeout: (/** @type {number} */ i) => timers.delete(i),
-    window: { setTimeout: (/** @type {() => void} */ fn, /** @type {number} */ ms) => { timers.set(++id, { at: now + ms, fn }); return id; },
-      Rumpus: { narration: { line, steps }, host: { prepare: () => Promise.resolve(true), say: (/** @type {string} */ text) => said.push({ at: now, text }) } } },
+    setTimeout: later,
+    window: { setTimeout: later,
+      Rumpus: { narration: { line, steps }, host: { prepare: () => Promise.resolve(true), speaking: () => now < busyUntil, stop: () => { stops++; busyUntil = 0; }, say: (/** @type {string} */ text) => said.push({ at: now, text }) } } },
   });
   vm.runInContext(`let lastSpoken = ''; let introUntil = 0; const lastAwards = []; ${src.slice(from, to)}`, ctx);
   return {
+    /** He is still talking for this long. @param {number} ms */
+    busy: (ms) => { busyUntil = now + ms; },
+    stops: () => stops,
     said, texts: () => said.map((x) => x.text),
     intro: (/** @type {number} */ ms) => vm.runInContext(`introUntil = ${now + ms}`, ctx),
     show: (/** @type {any} */ s, /** @type {string} */ key, fresh = false) => vm.runInContext('narrateScreen', ctx)(s, key, fresh),
@@ -230,4 +235,28 @@ test('a line still waiting never lands on the next screen', () => {
   t.show(scr('cg-reveal', 'closest', { result: { answer: 5, unit: '', list: [{ nickname: 'Ann', rank: 0 }] } }), 'r1'); t.pass(1000);
   t.show(scr('cg-guess', 'closest', { question: 'Next?' }), 'g2'); t.pass(9000);
   assert.deepStrictEqual(t.texts(), ['The answer: 5.', 'Next?']);
+});
+
+test('the line after the title card lets the title line finish, but not for ever; a new screen interrupts', () => {
+  const t = tv();
+  t.intro(4000); t.busy(5000);
+  t.show(scr('cg-guess', 'closest', { question: 'How many?' }), 'cg:1', true); t.pass(4500);
+  assert.deepStrictEqual(t.said, [], 'the title line is still being read');
+  t.pass(1500);
+  assert.deepStrictEqual(t.texts(), ['How many?']);
+  assert.ok(t.said[0].at >= 6000 && t.said[0].at <= 6200, String(t.said[0].at));
+  const stuck = tv();
+  stuck.intro(4000); stuck.busy(60000);
+  stuck.show(scr('cg-guess', 'closest', { question: 'How many?' }), 'cg:1', true); stuck.pass(9000);
+  assert.deepStrictEqual(stuck.texts(), ['How many?']);
+  stuck.show(scr('cg-guess', 'closest', { question: 'And this?' }), 'cg:2'); stuck.pass(200);
+  assert.deepStrictEqual(stuck.texts(), ['How many?', 'And this?']);
+});
+
+test('ending the game stops him in the middle of a line, once', () => {
+  const t = tv();
+  t.show(scr('cg-guess', 'closest', { question: 'How many?' }), 'cg:1'); t.pass(100);
+  assert.strictEqual(t.stops(), 0);
+  t.show({ phase: 'lobby', gameState: null }, 'lobby'); t.show({ phase: 'lobby', gameState: null }, 'lobby');
+  assert.strictEqual(t.stops(), 1);
 });

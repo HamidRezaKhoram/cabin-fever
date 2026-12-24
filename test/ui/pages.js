@@ -173,6 +173,35 @@ const { check, errors } = t;
     } finally { await ctx.setOffline(false); }
   });
 
+  await check('the classic voice makes real sound with no voice on this computer: English, French and a long line', async () => {
+    const got = await tv.evaluate(async () => {
+      /** @type {{ peak: number, sec: number }[]} */ const heard = [];
+      const proto = AudioBufferSourceNode.prototype;
+      const start = proto.start;
+      proto.start = function (...a) {
+        const b = this.buffer;
+        if (b && b.sampleRate === 22050) heard.push({ peak: b.getChannelData(0).reduce((m, x) => Math.max(m, Math.abs(x)), 0), sec: b.duration });
+        return start.apply(this, a);
+      };
+      const { host, i18n } = window.Rumpus;
+      const was = host.voice(), lang = i18n.lang(), on = host.isEnabled();
+      try {
+        host.setEnabled(true);
+        host.setVoice('classic');
+        for (const [l, line] of [['en', 'What would the raccoon say?'], ['fr', 'Regardez tous la télé.'], ['en', 'Everybody look at the screen now, please. '.repeat(12)]]) {
+          i18n.setLang(l);
+          const n = heard.length;
+          host.say(line);
+          for (let i = 0; i < 160 && heard.length === n; i++) await new Promise((r) => setTimeout(r, 50));
+        }
+      } finally { proto.start = start; i18n.setLang(lang); host.setVoice(was); host.setEnabled(on); }
+      return heard;
+    });
+    assert.strictEqual(got.length, 3, `every line was played (${JSON.stringify(got)})`);
+    for (const h of got) assert.ok(h.peak > 0.2, `not silent (${JSON.stringify(got)})`);
+    assert.ok(got[2].sec > 15, 'the long line is read to its end');
+  });
+
   await check('the game is cached in the browser; a new deploy downloads only the files that changed', async () => {
     const reg = await tv.evaluate(async () => { const r = await navigator.serviceWorker.ready; return !!r.active; });
     assert.ok(reg, 'service worker active');
