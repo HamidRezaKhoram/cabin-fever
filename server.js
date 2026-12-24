@@ -40,7 +40,7 @@ const io = new Server(server, { maxHttpBufferSize: 2e6, pingInterval: 5000, ping
 // cores (browsers only allow threads — SharedArrayBuffer — in isolated pages). Single-threaded it
 // is ~3× slower than speech and the narrator lags. Everything the TV loads is same-origin.
 // /admin and /highlights are opened from the TV, so they get the same headers.
-const ISOLATE = /^\/(host|admin|highlights)(\.html)?$|^\/(tts|judge)-worker\.js$|^\/tts\//;
+const ISOLATE = /^\/(host|admin|highlights)(\.html)?$|^\/(tts|judge|robot)-worker\.js$|^\/tts\//;
 app.use((/** @type {any} */ req, /** @type {any} */ res, /** @type {() => void} */ next) => {
   if (ISOLATE.test(req.path)) {
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
@@ -185,13 +185,13 @@ app.get('/api/voice', (req, res) => {
 });
 // One part of a narrator line (a sentence or clause) as WAV.
 app.get('/api/voice/say', (/** @type {any} */ req, /** @type {any} */ res) => {
-  const text = String(req.query.t || '').replace(/[^\p{L}\p{N}\p{P}\p{Zs}]/gu, '').trim().slice(0, 300);
+  const text = String(req.query.t || '').replace(/[^\p{L}\p{M}\p{N}\p{P}\p{Zs}$£€¥+=°×÷]/gu, '').trim().slice(0, 300);
   if (!text) { res.status(400).end(); return; }
   let gone = false;
   res.on('close', () => { if (!res.writableEnded) gone = true; }); // the TV dropped this line
   /** @type {{ cached: boolean, queueMs: number, inferenceMs: number, encodeMs: number } | null} */
   let timing = null;
-  void voice.speak(text, String(req.query.v || ''), () => gone, (t) => { timing = t; }).then((w) => {
+  void voice.speak(text, String(req.query.v || ''), () => gone, (t) => { timing = t; }, req.query.bg === '1').then((w) => {
     if (gone || res.headersSent) return;
     if (!w) { res.status(503).end(); return; }
     if (timing) {
@@ -229,7 +229,7 @@ const TTS_CACHE_BYTES = 24 * 1024 * 1024;
 let ttsBytes = 0;
 let ttsBusy = 0;
 app.get('/api/tts', (/** @type {any} */ req, /** @type {any} */ res) => {
-  const text = String(req.query.text || '').replace(/[^\p{L}\p{N}\p{P}\p{Zs}]/gu, '').trim().slice(0, 240);
+  const text = String(req.query.text || '').replace(/[^\p{L}\p{M}\p{N}\p{P}\p{Zs}$£€¥+=°×÷]/gu, '').trim().slice(0, 1000);
   if (!text) { res.status(400).end(); return; }
   const cacheKey = (req.query.lang === 'fr' ? 'fr:' : 'en:') + text;
   if (ttsCache.has(cacheKey)) { res.type('audio/wav').send(ttsCache.get(cacheKey)); return; }
@@ -242,7 +242,7 @@ app.get('/api/tts', (/** @type {any} */ req, /** @type {any} */ res) => {
   const chunks = [];
   // A cheery game-show voice: US English, male variant 3, a bit fast and high.
   const voice = req.query.lang === 'fr' ? 'fr+m3' : 'en-us+m3';
-  const p = require('child_process').spawn('espeak-ng', ['-v', voice, '-s', '165', '-p', '60', '--stdout', text]);
+  const p = require('child_process').spawn('espeak-ng', ['-v', voice, '-s', '165', '-p', '60', '--stdout', '--', text]);
   p.on('error', () => { release(); if (!res.headersSent) res.status(501).json({ error: 'no narrator voice installed' }); });
   p.stdout.on('data', (/** @type {Buffer} */ d) => chunks.push(d));
   p.on('close', (/** @type {number} */ code) => {

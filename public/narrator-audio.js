@@ -16,6 +16,8 @@
     return v && v.available && canWorker ? 'worker' : 'none';
   }
 
+  /** The model takes 300 letters at a time: a longer clause is cut at a space. */
+  const PART_MAX = 250;
   /** Cut at sentence and punctuation/clause boundaries. Long unpunctuated sentences stay whole:
    * an arbitrary four-word prefix made the model restart its prosody in the middle of a thought.
    * Tiny clauses join only within the same sentence. @param {string} t @returns {string[]} */
@@ -26,13 +28,13 @@
       const sentence = raw.trim();
       if (!sentence) continue;
       const clauses = sentence.length <= 50 ? [sentence] : sentence.split(/(?<=[,;:—])\s+/);
-      for (const part of clauses.map((x) => x.trim()).filter(Boolean)) {
+      for (const part of clauses.map((x) => x.trim()).filter((x) => /[\p{L}\p{N}]/u.test(x))) {
         const previous = merged[merged.length - 1];
         if (previous && !/[.!?…]$/.test(previous) && (part.length < 14 || previous.length < 14) && previous.length + part.length < 60) merged[merged.length - 1] += ' ' + part;
         else merged.push(part);
       }
     }
-    return merged;
+    return merged.flatMap((x) => (x.length <= PART_MAX ? [x] : x.match(new RegExp(`\\S(?:.{0,${PART_MAX - 2}}\\S)?(?=\\s|$)|\\S{${PART_MAX}}`, 'gu')) || [x]));
   }
 
   /** @param {AudioBuffer} buf @returns {number} */
@@ -125,7 +127,9 @@
       return at;
     }
 
-    return { schedule, stop, startLine: stop };
+    /** Seconds of booked speech still to be heard. */
+    const left = () => (playing.length ? Math.max(0, nextAt - ctx.currentTime) : 0);
+    return { schedule, stop, startLine: stop, left };
   }
 
   /** Small insertion-ordered cache; a hit refreshes recency. @param {number} max */

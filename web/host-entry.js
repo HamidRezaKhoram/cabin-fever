@@ -244,8 +244,8 @@ function offerLan(asked) {
     stopLanIdle(); // the browser's question can take a while: leave the box for the answer
     void showLanAddress(true).then((ok) => {
       lanAnswered = !ok;
-      box.innerHTML = ok ? '<p>✓ Done — ask the phone to tap <b>Join</b> again.</p>' : '<p>The browser said no. Phones on the same Wi-Fi as the TV may still fail: try the Docker version, or another Wi-Fi.</p>';
-      setTimeout(() => { if (lanBox === box) closeLan(); }, 6000);
+      box.innerHTML = ok ? '<p>✓ Done — ask the phone to tap <b>Join</b> again.</p>' : '<p>The browser didn\'t allow it (or this computer has no microphone). Click the icon left of the web address → Site settings → Microphone → <b>Allow</b>, then ask the phone to tap <b>Join</b> again. Phones on the same Wi-Fi as the TV may still fail: try the Docker version, or another Wi-Fi.</p>';
+      setTimeout(() => { if (lanBox === box) closeLan(); }, ok ? 6000 : 25000);
     });
   });
   const first = /** @type {HTMLElement | null} */ (asked ? box.querySelector('[data-lan="allow"]') : null);

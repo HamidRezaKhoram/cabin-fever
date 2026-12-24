@@ -11,6 +11,7 @@ const library = require('./library');
 const { normalize: tidy } = require('../public/answer-text.js');
 
 // { category, words: [8+] }
+/** @type {{ category: string, words: string[], word?: string }[]} */
 const BUILTIN = [
   { category: 'Camping gear', words: ['Tent', 'Lantern', 'Sleeping bag', 'Compass', 'Canoe', 'Hatchet', 'Cooler', 'Bug spray'] },
   { category: 'Animals', words: ['Moose', 'Beaver', 'Penguin', 'Giraffe', 'Octopus', 'Kangaroo', 'Owl', 'Raccoon'] },
@@ -41,6 +42,8 @@ class ImposterGame extends BaseGame {
     /** @type {string[]} */
     this.options = [];
     this.imposter = '';
+    /** kept for the reveal: they may have left by then */
+    this.imposterName = '';
     /** @type {string[]} */
     this.order = [];
     /** @type {Map<string, string>} */
@@ -66,7 +69,7 @@ class ImposterGame extends BaseGame {
   get skippablePhases() { return ['imp-clue']; }
 
   nextRound() {
-    if (this.round >= this.totalRounds) return this.gameOver();
+    if (this.round >= this.totalRounds || this.tooFew()) return this.gameOver();
     this.round += 1;
     const item = library.drawOne('imposter', {
       spicy: this.spicy(),
@@ -78,12 +81,17 @@ class ImposterGame extends BaseGame {
     this.category = item ? item.category : fallback.category;
     // Roles first: who the imposter is must not depend on how many words this card has.
     const ids = this.playerIds();
-    this.imposter = ids[this.rng.int(0, ids.length - 1)] || '';
-    // A built-in card has no set word: any of its words can be the secret (it was always the first).
-    // (Written like the clues beside it: lower case, no punctuation.)
-    this.word = tidy(item ? item.word : this.rng.pick(fallback.words));
+    // A sleeping phone can't bluff, so someone awake is picked — unless so few are that they'd know who.
+    const awake = ids.filter((id) => (this.player(id) || {}).connected !== false);
+    const from = awake.length >= ImposterGame.meta.minPlayers ? awake : ids;
+    this.imposter = from[this.rng.int(0, from.length - 1)] || '';
+    this.imposterName = this.nick(this.imposter);
+    // A built-in card (and the house's own, content/README.md) has no set word: any of its words can be
+    // the secret. (Written like the clues beside it: lower case, no punctuation.)
+    const card = item || fallback;
+    this.word = tidy(card.word) || this.rng.pick(card.words.map((/** @type {string} */ w) => tidy(w)).filter(Boolean)) || '';
     this.order = this.rng.shuffleIn(ids.slice());
-    const decoys = this.rng.shuffleIn(/** @type {string[]} */ ([...new Set((item ? item.words : fallback.words).map((/** @type {string} */ w) => tidy(w)))]).filter((w) => w && w !== this.word)).slice(0, 7);
+    const decoys = this.rng.shuffleIn(/** @type {string[]} */ ([...new Set(card.words.map((/** @type {string} */ w) => tidy(w)))]).filter((w) => w && w !== this.word)).slice(0, 7);
     this.options = this.rng.shuffleIn([this.word, ...decoys]);
     this.clues = new Map();
     this.votes = new Map();
@@ -163,11 +171,11 @@ class ImposterGame extends BaseGame {
     else if (guessedRight) outcome = 'stole';
     else outcome = 'caught';
     this.result = {
-      imposter: this.nick(this.imposter),
+      imposter: this.imposterName,
       word: this.word,
       guess: this.guess,
       outcome,
-      accused: this.accused ? this.nick(this.accused) : null,
+      accused: this.accused === this.imposter ? this.imposterName : this.accused ? this.nick(this.accused) : null,
       voteCounts: this.voteCounts,
       gained,
       /** what the imposter really got (×2/×3 stakes) */
@@ -178,9 +186,12 @@ class ImposterGame extends BaseGame {
     this.push();
   }
 
+  tooFew() { return this.room.players.size < ImposterGame.meta.minPlayers; }
+
   /** @param {string} id */
   onPlayerLeft(id) {
-    if (this.phase !== 'gameover' && this.room.players.size < (ImposterGame.meta.minPlayers || 3)) { this.clearTimer(); return this.gameOver(); }
+    // (While the caught one guesses, the vote is already won: score it first, nextRound ends the game.)
+    if (this.phase !== 'gameover' && this.phase !== 'imp-guess' && this.tooFew()) { this.clearTimer(); return this.gameOver(); }
     // Caught and leaving while guessing the word: the round is over — the voters who caught them
     // keep their points (a reshuffle used to wipe them).
     if (id === this.imposter && this.phase === 'imp-guess') { this.guess = null; this.finish(); return; }

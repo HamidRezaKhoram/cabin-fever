@@ -245,7 +245,7 @@ let sendPress = null;
 /** The submit a touch already made: its own click (which follows) mustn't send it a second time. @type {{ btn: Element, at: number } | null} */
 let sentByTouch = null;
 /** How far a finger may move on Send and still count as a tap. */
-const SEND_SLOP = 10;
+const SEND_SLOP = 24; // (a thumb rolls 10–15 px; 10 lost real presses without a word)
 document.addEventListener('pointerdown', (e) => {
   if (e.button > 0) return;
   const btn = /** @type {HTMLButtonElement | null} */ (e.target instanceof Element ? e.target.closest('button') : null);
@@ -279,6 +279,53 @@ document.addEventListener('click', (e) => {
   sentByTouch = null;
   e.preventDefault();
   e.stopPropagation();
+}, true);
+// ---- A press belongs to the button it began on. The browser gives a touch's click to whatever is under the finger
+// when it LIFTS: if an update moved the screen meanwhile (a bar appeared, an answer wrapped), the tap went to
+// nothing, or to the wrong answer. So: the click goes to the pressed button (or its twin, if the screen was
+// redrawn), one is made when the browser gives none, and a press begun on the last question never answers this one.
+/** @type {{ btn: HTMLButtonElement, sig: string, nth: number, screen: string | null, id: number, x: number, y: number, up: number } | null} */
+let press = null;
+/** A press already turned into a click: the browser's own late one is dropped. */
+let pressDoneAt = 0;
+let ourClick = false;
+/** What a button is, whatever it looks like now. @param {Element} el */
+const buttonSig = (el) => [...el.attributes].filter((a) => !LOOKS.test(a.name)).map((a) => `${a.name}=${a.value}`).join(' ');
+/** @param {string} sig */
+const sameButtons = (sig) => [...document.querySelectorAll('button')].filter((b) => buttonSig(b) === sig);
+function finishPress() {
+  const p = press;
+  press = null;
+  if (!p) return;
+  pressDoneAt = Date.now();
+  if (p.screen !== lastScreenKey) return;
+  const b = p.btn.isConnected ? p.btn : sameButtons(p.sig)[p.nth];
+  if (!b || b.disabled) return;
+  ourClick = true;
+  try { b.click(); } finally { ourClick = false; }
+}
+document.addEventListener('pointerdown', (e) => {
+  press = null; pressDoneAt = 0;
+  const btn = /** @type {HTMLButtonElement | null} */ (e.pointerType === 'touch' && e.target instanceof Element ? e.target.closest('button') : null);
+  if (!btn || btn.disabled || sendPress) return; // (Send with the keyboard open has its own way, above)
+  const sig = buttonSig(btn);
+  press = { btn, sig, nth: sameButtons(sig).indexOf(btn), screen: lastScreenKey, id: e.pointerId, x: e.clientX, y: e.clientY, up: 0 };
+});
+document.addEventListener('pointermove', (e) => { if (press && press.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > SEND_SLOP) press = null; }, { passive: true });
+document.addEventListener('pointercancel', (e) => { if (press && press.id === e.pointerId) press = null; }); // it became a scroll
+document.addEventListener('pointerup', (e) => {
+  const p = press;
+  if (!p || p.id !== e.pointerId) return;
+  p.up = Date.now();
+  window.setTimeout(() => { if (press === p) finishPress(); }, 120); // no click came: it was lost
+});
+document.addEventListener('click', (e) => {
+  if (ourClick || !e.isTrusted) return;
+  if (press && press.up) {
+    if (e.target instanceof Element && press.btn.isConnected && press.btn.contains(e.target) && press.screen === lastScreenKey) { press = null; return; } // as it should be
+    e.preventDefault(); e.stopPropagation();
+    finishPress();
+  } else if (pressDoneAt && Date.now() - pressDoneAt < 700) { e.preventDefault(); e.stopPropagation(); }
 }, true);
 // While typing, the emoji bar hides: on Android it rides up on top of the keyboard, right over Send.
 document.addEventListener('focusin', syncTyping);
@@ -460,6 +507,9 @@ socket.on('net:resync', () => {
 socket.on('player:rejoinFailed', () => {
   restoring = false;
   mySeat = null;
+  me = null; state = null; lastHtml = null; lastScreenKey = null;
+  cleanups.forEach((fn) => fn());
+  cleanups = [];
   store('rumpus.seat', null);
   resetJoinBtn();
   showJoin();
@@ -667,14 +717,14 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
   switch (phase) {
     case 'trivia-category':
       if (!you.isChooser) return `<h1>Category round!</h1><p>${esc(g.chooser)} is picking the next category… 🤔</p>`;
-      return `<h1>You're in last place 😅</h1><p>So YOU pick the next category:</p><div class="vote-list fill">` +
-        g.categoryOptions.map((/** @type {any} */ c, /** @type {any} */ i) => `<button class="vote-btn" data-send='{"choice":${i}}'>${esc(c)}</button>`).join('') + '</div>';
+      return `${g.level ? '<h1>It\'s your pick!</h1><p>YOU pick the next category:</p>' : `<h1>You're in last place 😅</h1><p>So YOU pick the next category:</p>`}<div class="vote-list fill">` +
+        g.categoryOptions.map((/** @type {any} */ c, /** @type {any} */ i) => `<button class="vote-btn" data-send='{"choice":${i},"q":"${phase}.${g.round}.${g.skipSeq}"}'>${esc(c)}</button>`).join('') + '</div>';
     case 'trivia-question':
       if (you.answered) return waiting('Locked in');
       return `<p class="round-tag">Round ${g.round} of ${g.totalRounds}</p><h2 class="prompt">${esc(g.question)}</h2>
         ${you.canDouble ? `<button type="button" class="ghost-btn dd-toggle" data-dd aria-pressed="false">🎲 Double Down? ×2 if right · −${you.doubleRisk || 300} if wrong (once per game)</button>` : ''}
         <div class="vote-list fill">` +
-        g.choices.map((/** @type {any} */ c, /** @type {any} */ i) => `<button class="vote-btn" data-send='{"choice":${i}}'>${esc(c)}</button>`).join('') + '</div>';
+        g.choices.map((/** @type {any} */ c, /** @type {any} */ i) => `<button class="vote-btn" data-send='{"choice":${i},"q":"${phase}.${g.round}.${g.skipSeq}"}'>${esc(c)}</button>`).join('') + '</div>';
     case 'trivia-reveal':
       return `<h1>${you.wasCorrect ? 'Nice! ✓' : you.answered ? 'Nope ✗' : 'No answer ⏱'}</h1><p class="prompt">${esc(g.choices[g.correct])}</p>${you.streak > 1 ? `<p class="streak">🔥 ${you.streak} in a row!</p>` : ''}`;
     case 'cah-submit':
@@ -691,7 +741,7 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
       if (!you.isCzar) {
         // While the Czar judges: tap the room favourite (+bonus to its author; not your own card).
         if (you.fav != null) return `<h1>Favourite locked in ❤</h1><p>${esc(g.czarNickname)} is judging…</p>`;
-        return `<h2 class="prompt">${esc(g.blackCard)}</h2><p>${esc(g.czarNickname)} is judging…</p><p>Tap your favourite: its author gets bonus points.</p><div class="vote-list fill">` +
+        return `<h2 class="prompt">${esc(g.blackCard)}</h2><p>${esc(g.czarNickname)} is judging…</p><p>${g.favBonus === false ? 'Tap your favourite, just for fun: too few cards for a bonus.' : 'Tap your favourite: its author gets bonus points.'}</p><div class="vote-list fill">` +
           g.submissions.map((/** @type {any} */ s) => (s.mine
             ? `<button class="vote-btn" disabled>${esc(s.text)}</button>`
             : `<button class="vote-btn" data-send='{"fav":${s.index}}'>❤ ${esc(s.text)}</button>`)).join('') + '</div>';
@@ -712,7 +762,7 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
     }
     case 'fib-choose':
       if (you.picked) {
-        return `<h1>Guess locked in ✓</h1><p>While you wait: 👍 the answers that made you laugh (+50 each to whoever wrote them, if it's a lie).</p><div class="vote-list fill">` +
+        return `<h1>Guess locked in ✓</h1><p>While you wait: 👍 the answers that made you laugh (+${50 * (g.multiplier || 1)} each to whoever wrote them, if it's a lie).</p><div class="vote-list fill">` +
           g.options.map((/** @type {any} */ o) => ((you.liked || []).includes(o.index)
             ? `<button class="vote-btn like-btn on" disabled>👍 ${esc(o.text)}</button>`
             : `<button class="vote-btn like-btn" data-send='{"like":${o.index}}'>${esc(o.text)}</button>`)).join('') + '</div>';
@@ -720,13 +770,19 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
       return `<h2 class="prompt">${esc(g.prompt)}</h2><p>Which one is the truth?</p><div class="vote-list fill">` +
         g.options.map((/** @type {any} */ o) => `<button class="vote-btn" data-send='{"choice":${o.index}}'>${esc(o.text)}</button>`).join('') + '</div>';
     case 'fib-reveal':
-      return `<h1>${you.foundTruth ? 'You found it! ✓' : 'Fooled ✗'}</h1><p class="prompt">The truth: ${esc(g.answer)}</p>`;
+      return `<h1>${you.foundTruth ? 'You found it! ✓' : you.picked === false ? 'No answer ⏱' : 'Fooled ✗'}</h1><p class="prompt">The truth: ${esc(g.answer)}</p>`;
     default:
       return null;
   }
 }
 
 let sendSeq = 0;
+/** No confirmation after this long: the same send goes again (the TV takes it once). */
+const SEND_AGAIN = 2500;
+/** Trying this long without luck: ask for another tap. */
+const SEND_GIVE_UP = 15000;
+/** Until when a "that didn't go" message stays up (other players' updates used to wipe it at once). */
+let bannerUntil = 0;
 /** This page load (submit ids are unique per load). */
 const PAGE = Math.random().toString(36).slice(2, 8);
 /** The last send whose confirmation never came: a re-tap of it reuses its id. @type {{ key: string, sid: string } | null} */
@@ -754,6 +810,13 @@ function unlockSends() {
   tapLocked = [];
   for (const x of /** @type {NodeListOf<HTMLButtonElement>} */ (gameView.querySelectorAll('form button.sent'))) { x.classList.remove('sent'); x.textContent = (x.dataset && x.dataset.label) || 'Send it'; }
 }
+/** Buttons the TV's latest view draws as disabled stay disabled after unlockSends (a 🤯 already given). */
+function lockAsDrawn() {
+  const drawn = /** @type {NodeListOf<HTMLButtonElement>} */ (parseHtml(lastHtml || '').querySelectorAll('[data-send]'));
+  /** @type {NodeListOf<HTMLButtonElement>} */ (gameView.querySelectorAll('[data-send]')).forEach((b, i) => {
+    if (drawn[i] && drawn[i].disabled && drawn[i].dataset.send === b.dataset.send) b.disabled = true;
+  });
+}
 /** Send an answer/tap. The TV confirms it; until then the screen says "Sending…", and if the
  * confirmation never comes (the link dropped) the buttons come back so it can be tapped again.
  * `onResult(ok)` lets a game clear drafts/show success only after the server really took it. */
@@ -761,7 +824,6 @@ function unlockSends() {
 function send(payload, onResult) {
   const seq = ++sendSeq;
   const screen = lastScreenKey;
-  const rev = screenRev;
   let answered = false;
   /** @param {boolean} ok */
   const finish = (ok) => { if (answered) return; answered = true; if (onResult) onResult(ok); };
@@ -771,15 +833,6 @@ function send(payload, onResult) {
     const all = /** @type {HTMLButtonElement[]} */ ([.../** @type {NodeListOf<HTMLButtonElement>} */ (gameView.querySelectorAll('[data-send]'))]);
     if (all.length && all.every((x) => x.disabled)) tapLocked = all;
   }
-  // Not seated on a live link (offline, or reconnected but not yet back in the seat): don't send. The
-  // transport would hold it and deliver it ahead of the rejoin, where it was turned down anyway.
-  if (!seated || !socket.connected) {
-    unlockSends();
-    banner.textContent = 'Not connected to the TV — tap again when it\'s back';
-    banner.hidden = false;
-    finish(false);
-    return;
-  }
   // The same tap again on the same screen after its confirmation got lost: the same id, so the TV
   // takes it once (it may have arrived; a second Cottage Crush note used up the note budget).
   const key = screen + '|' + JSON.stringify(payload);
@@ -787,26 +840,53 @@ function send(payload, onResult) {
   retry = null;
   const at = window.Rumpus && window.Rumpus.time ? window.Rumpus.time.now() : Date.now();
   const slow = window.setTimeout(() => { if (seq === sendSeq && screen === lastScreenKey) document.body.classList.add('sending'); }, 250);
-  socket.timeout(6000).emit('player:submit', { payload, sid, at }, (/** @type {any} */ err, /** @type {any} */ res) => {
+  const startedAt = Date.now();
+  /** @param {string} why */
+  const failed = (why) => {
     clearTimeout(slow);
-    if (err) retry = { key, sid };
-    finish(!err && !!res && res.ok === true);
+    finish(false);
     if (seq !== sendSeq) return;
     document.body.classList.remove('sending');
     if (screen !== lastScreenKey || ended) return;
-    if (!err && res && res.ok) {
+    unlockSends();
+    if (window.Rumpus && window.Rumpus.haptic) window.Rumpus.haptic([30, 80, 30]); // it didn't go: a buzz you can feel
+    banner.textContent = why;
+    banner.hidden = false;
+    bannerUntil = Date.now() + 3000;
+    setTimeout(() => { if (socket.connected && Date.now() >= bannerUntil) banner.hidden = true; }, 3050);
+  };
+  // A blip (the link dropped, or its confirmation got lost) heals by itself: the answer goes again, with the same
+  // id, for as long as its screen is up. Only then is the player asked to tap again.
+  const attempt = () => {
+    if (seq !== sendSeq || screen !== lastScreenKey || ended) { clearTimeout(slow); finish(false); return; }
+    if (Date.now() - startedAt > SEND_GIVE_UP) { retry = { key, sid }; failed('That didn\'t reach the TV — tap again'); return; }
+    // Not seated on a live link (offline, or reconnected but not yet back in the seat): wait. The
+    // transport would hold it and deliver it ahead of the rejoin, where it was turned down anyway.
+    if (!seated || !socket.connected) {
+      banner.textContent = 'Reconnecting — your answer goes as soon as the TV is back';
+      banner.hidden = false;
+      bannerUntil = Date.now() + 600;
+      window.setTimeout(attempt, 250);
+      return;
+    }
+    socket.timeout(SEND_AGAIN).emit('player:submit', { payload, sid, at }, (/** @type {any} */ err, /** @type {any} */ res) => {
+      if (err) { retry = { key, sid }; attempt(); return; }
+      if (!res || !res.ok) { failed(res && res.rejected ? 'The TV didn\'t take that — try again' : 'That didn\'t reach the TV — tap again'); return; }
+      clearTimeout(slow);
+      finish(res.ok === true);
+      if (seq !== sendSeq) return;
+      document.body.classList.remove('sending');
+      if (screen !== lastScreenKey || ended) return;
+      bannerUntil = 0; // (an older "try again" is settled)
       // Taken, but nothing on the TV's side changed (the same hunch twice, a tap that was a no-op):
       // no new screen state comes, so nothing redraws this screen — its buttons would stay dead (the
       // Snoop lost the once-a-game power). The update, if any, comes before the ack; allow a moment more.
-      if (screenRev === rev) window.setTimeout(() => { if (seq === sendSeq && screen === lastScreenKey && screenRev === rev && !ended) unlockSends(); }, 400);
-      return;
-    }
-    unlockSends();
-    if (window.Rumpus && window.Rumpus.haptic) window.Rumpus.haptic([30, 80, 30]); // it didn't go: a buzz you can feel
-    banner.textContent = res && res.rejected ? 'The TV didn\'t take that — try again' : 'That didn\'t reach the TV — tap again';
-    banner.hidden = false;
-    setTimeout(() => { if (socket.connected) banner.hidden = true; }, 3000);
-  });
+      // The same when the new view was patched in place (a vote you can change, one 🤯 of several, "Change
+      // answer"): the patch keeps this tap's lock, so it is lifted here and the TV's view decides.
+      window.setTimeout(() => { if (seq === sendSeq && screen === lastScreenKey && !ended) { unlockSends(); lockAsDrawn(); } }, 400);
+    });
+  };
+  attempt();
 }
 
 /** Newest-wins input (tilt): no ack, no "Sending…", and it may be dropped — the next one replaces
@@ -839,7 +919,7 @@ function render() {
     return;
   }
 
-  banner.hidden = state.hostConnected !== false;
+  if (state.hostConnected === false || Date.now() >= bannerUntil) banner.hidden = state.hostConnected !== false; // ("didn't take that" stays readable)
   if (state.hostConnected === false) banner.textContent = 'TV disconnected — waiting for it to come back…';
 
   let html;
@@ -915,7 +995,7 @@ function render() {
       }));
     morph(gameView, parsed);
     lastHtml = html;
-    if (tapLocked) for (const x of tapLocked) if (x.isConnected) { x.disabled = true; x.classList.add('sent'); }
+    if (tapLocked) for (const x of tapLocked) if (x.isConnected) x.disabled = true; // (morph keeps the tapped one's ✓)
     for (const sn of sentBefore) {
       if (!sn.btn.isConnected) continue;
       sn.btn.classList.add('sent');
@@ -930,7 +1010,7 @@ function render() {
     gameView.textContent = '';
     gameView.appendChild(parsed);
     if (!sameScreen) { gameView.classList.remove('enter'); void gameView.offsetWidth; gameView.classList.add('enter'); }
-    const needsInput = gameView.querySelector('form, [data-send], #pad');
+    const needsInput = gameView.querySelector('form, [data-send], [data-st-pick], [data-st-card], #pad');
     // Buzz when it's your turn — only after the player has touched the page (browsers block it otherwise).
     const active = !navigator.userActivation || navigator.userActivation.hasBeenActive;
     if (!sameScreen && needsInput && lastHtml !== null && navigator.vibrate && active) navigator.vibrate(60);
@@ -1158,7 +1238,7 @@ function renderStatus() {
   if (!state || !me || ended) { statusLine.hidden = true; return; }
   const g = state.gameState || {};
   const ph = String(state.phase || '');
-  const myTurn = !!gameView.querySelector('form, [data-send]:not(:disabled), [data-herd], #pad, canvas[data-touch], .pad-zone');
+  const myTurn = !!gameView.querySelector('form, [data-send]:not(:disabled), [data-herd], [data-st-pick], [data-st-card], #pad, canvas[data-touch], .pad-zone');
   const now = window.Rumpus.time.now();
   const late = g.endsAt && g.endsAt < now - 600;
   let text = '';
@@ -1205,7 +1285,7 @@ const PACE = {
 function renderPace() {
   const pc = state && state.pace;
   if (!pc || !pc.allowed || !pc.allowed.length || ended) { paceBar.hidden = true; return; }
-  const answering = !!gameView.querySelector('form, [data-send]:not(.like-btn), #pad');
+  const answering = !!gameView.querySelector('form, [data-send]:not(.like-btn), [data-st-pick], [data-st-card], #pad');
   const show = pc.allowed.filter((/** @type {any} */ k) => (k === 'skipq' ? answering : k === 'hurry' ? !answering : true));
   if (!show.length) { paceBar.hidden = true; return; }
   const mine = (state.you && state.you.paceVotes) || [];

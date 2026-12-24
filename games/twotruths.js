@@ -15,7 +15,7 @@ const { BaseGame, answerText } = require('./base');
 
 const WRITE_MS = parseInt(process.env.RUMPUS_TT_WRITE_MS || '55000', 10);
 const JUDGE_MS = parseInt(process.env.RUMPUS_TT_JUDGE_MS || '35000', 10);
-const STEP_MS = parseInt(process.env.RUMPUS_TT_STEP_MS || '3200', 10);
+const STEP_MS = parseInt(process.env.RUMPUS_TT_STEP_MS || '5000', 10) /* long enough to read one out */;
 const RIGHT = 100, FOOLED = 50;
 
 const BUILTIN = [
@@ -42,6 +42,8 @@ class TwoTruthsGame extends BaseGame {
     this.revealed = [];
     /** @type {Map<string, number>} points this round */
     this.gained = new Map();
+    /** @type {Map<string, string>} names this round: someone who leaves is still named on the TV */
+    this.names = new Map();
     this.poolName = 'confessions';
     /** @type {PoolItem | null} */
     this.item = null;
@@ -61,6 +63,7 @@ class TwoTruthsGame extends BaseGame {
     this.prompt = (item && item.text) || BUILTIN[(this.round - 1) % BUILTIN.length];
     // Secret roles: about half lie (never nobody, never everyone), different every round.
     const ids = this.rng.shuffle(this.playerIds());
+    this.names = new Map(ids.map((id) => [id, this.nick(id)]));
     const n = ids.length;
     const liars = n <= 1 ? 0 : this.rng.int(Math.max(1, Math.floor(n * 0.3)), Math.max(1, Math.ceil(n * 0.6)));
     this.liars = new Map(ids.map((id, i) => [id, i < Math.min(n - 1, liars)]));
@@ -76,6 +79,11 @@ class TwoTruthsGame extends BaseGame {
     this.push();
   }
 
+  /** Someone who left keeps their name: their confession is still judged and revealed. @param {string} id */
+  nick(id) {
+    return this.player(id) ? super.nick(id) : this.names.get(id) || super.nick(id);
+  }
+
   /** @param {string} id @param {Record<string, any>} payload */
   handleSubmit(id, payload) {
     if (this.phase === 'tt-write') {
@@ -87,23 +95,26 @@ class TwoTruthsGame extends BaseGame {
         return this.push();
       }
       const text = answerText(payload.text, 110);
-      if (!text || this.answers.has(id) || !this.liars.has(id)) return;
+      if (this.answers.has(id)) return;
+      if (!text || !this.liars.has(id)) return false; // (refused: the phone gets its form back, not a "✓ Sent")
       this.answers.set(id, { text, lie: !!this.liars.get(id) });
       if (this.allIn(this.answers)) return this.judge();
       return this.push();
     }
     if (this.phase === 'tt-judge') {
-      if (this.calls.has(id) || !payload.calls || typeof payload.calls !== 'object') return;
+      if (this.calls.has(id)) return;
+      if (!payload.calls || typeof payload.calls !== 'object') return false;
       /** @type {Map<string, boolean>} */
       const mine = new Map();
       for (const [author, v] of Object.entries(payload.calls)) {
         if (author !== id && this.answers.has(author) && typeof v === 'boolean') mine.set(author, v);
       }
-      if (!mine.size && this.answers.size > (this.answers.has(id) ? 1 : 0)) return;
+      if (!mine.size && this.answers.size > (this.answers.has(id) ? 1 : 0)) return false;
       this.calls.set(id, mine);
       if (this.allIn(this.calls)) return this.reveal();
-      this.push();
+      return this.push();
     }
+    return false;
   }
 
   judge() {
@@ -163,7 +174,7 @@ class TwoTruthsGame extends BaseGame {
 
   /** @param {string} id @param {number} pts */
   give(id, pts) {
-    if (!pts) return 0;
+    if (!pts || !this.player(id)) return 0; // (left: no points, and no "+200" on the TV)
     const real = this.award(id, pts);
     this.gained.set(id, (this.gained.get(id) || 0) + real);
     return real;
@@ -172,6 +183,8 @@ class TwoTruthsGame extends BaseGame {
   /** @param {string} id */
   onPlayerLeft(id) {
     this.liars.delete(id);
+    // Too few left: the room ends the game now. Starting the reveal would score one random confession first.
+    if (this.room.players.size < TwoTruthsGame.meta.endBelow) return;
     // While writing, their confession leaves with them (once judging starts it stays: it's on the TV).
     if (this.phase === 'tt-write') this.answers.delete(id);
     if (this.phase === 'tt-write' && this.room.players.size && this.allIn(this.answers)) this.judge();
@@ -187,6 +200,11 @@ class TwoTruthsGame extends BaseGame {
     return [...this.room.players.values()].filter((p) => p.connected && !set.has(p.id)).map((p) => p.nickname);
   }
 
+  /** Nothing comes after this round (a quiet round's "new prompt coming up" would be wrong). */
+  last() {
+    return this.round >= this.totalRounds;
+  }
+
   /** How many people still here are in `set` (a leaver's entry mustn't show "3 / 2 in"). @param {{ has(id: string): boolean }} set */
   present(set) {
     return this.playerIds().filter((id) => set.has(id)).length;
@@ -197,7 +215,7 @@ class TwoTruthsGame extends BaseGame {
     if (this.phase === 'tt-write') return { ...base, submittedCount: this.present(this.answers), totalPlayers: this.room.players.size, waitingOn: this.waitingOn(this.answers) };
     if (this.phase === 'tt-judge') return { ...base, answers: this.list().map(({ nickname, text }) => ({ nickname, text })), judgedCount: this.present(this.calls), totalPlayers: this.room.players.size, waitingOn: this.waitingOn(this.calls) };
     const cur = this.revealed[this.revealIndex] || null;
-    return { ...base, current: cur, revealed: this.revealed, total: this.order.length, done: this.revealIndex >= this.order.length, empty: !!this.empty,
+    return { ...base, current: cur, revealed: this.revealed, total: this.order.length, done: this.revealIndex >= this.order.length, empty: !!this.empty, last: this.last(),
       gained: this.revealIndex >= this.order.length ? [...this.gained].filter(([id]) => this.room.players.has(id)).map(([id, g]) => ({ nickname: this.nick(id), gained: g })).sort((a, b) => b.gained - a.gained) : null };
   }
 
@@ -212,7 +230,7 @@ class TwoTruthsGame extends BaseGame {
     }
     const cur = this.revealed[this.revealIndex] || null;
     return {
-      gameState: { ...base, current: cur, done: this.revealIndex >= this.order.length, empty: !!this.empty },
+      gameState: { ...base, current: cur, done: this.revealIndex >= this.order.length, empty: !!this.empty, last: this.last() },
       you: { gained: this.gained.get(id) || 0, isAuthor: !!cur && cur.author === this.nick(id),
         right: !!cur && (cur.believed.includes(this.nick(id)) ? !cur.lie : cur.doubted.includes(this.nick(id)) ? cur.lie : null) },
     };

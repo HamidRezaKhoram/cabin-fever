@@ -13,6 +13,7 @@ const { BaseGame } = require('./base');
 const stats = require('./stats');
 
 const library = require('./library');
+const house = require('./house');
 // Fallback deck if the pools are missing.
 const { WHITE, BLACK } = require('./data/cah-cards.sample');
 
@@ -40,7 +41,8 @@ class CAHGame extends BaseGame {
     this.totalRounds = this.rounds(TOTAL_ROUNDS);
     this.whiteDeck = this.rng.shuffleIn(WHITE.slice());
     this.blackDeck = this.rng.shuffleIn(BLACK.slice());
-    this.hands = new Map(); // playerId -> [cardText]
+    /** @type {Map<string, string[]>} playerId -> card texts */
+    this.hands = new Map();
     this.blackCard = null;
     /** @type {string[]} everyone who has sat at the table, in order: the Czar goes round it */
     this.seats = [];
@@ -48,7 +50,8 @@ class CAHGame extends BaseGame {
     this.czarId = null;
     /** @type {string | null} who picked the next prompt (kept even if they leave) */
     this.nextPickBy = null;
-    this.submissions = new Map(); // playerId -> cardText
+    /** @type {Map<string, string>} playerId -> card text */
+    this.submissions = new Map();
     /** @type {{ playerId: string, text: string, gone?: boolean }[]} shuffled at the czar phase (gone: its player left) */
     this.revealList = [];
     /** @type {{ playerId: string, nickname: string, text: string } | null} */
@@ -63,9 +66,21 @@ class CAHGame extends BaseGame {
     }
   }
 
-  /** @param {number} n @returns {string[]} */
-  drawWhite(n) {
-    const got = library.draw('cah-white', n, { spicy: this.spicy() }).map((c) => c.text || '').filter(Boolean);
+  /** `n` new cards for a hand. When the deck runs out the played cards come back, never one that is
+   * still in a hand or on the table (the library's "least recently used" is just that: a card dealt at
+   * the start and still held). @param {number} n @param {string[]} [hand] the cards already in it @returns {string[]} */
+  drawWhite(n, hand = []) {
+    /** @type {string[]} */
+    const got = [];
+    const inPlay = new Set([...[...this.hands.values()].flat(), ...this.submissions.values()]);
+    const take = (/** @type {(text: string) => boolean} */ ok) => {
+      if (got.length >= n) return;
+      // (Cards the house switched off stay out: with a filter that leaves too few, the library would bring them back.)
+      const filter = (/** @type {PoolItem} */ c) => !!c.text && ok(c.text) && !house.isDisabled('cah-white', c.id) && !house.isBanned(c);
+      got.push(...library.draw('cah-white', n - got.length, { spicy: this.spicy(), filter }).map((c) => c.text || ''));
+    };
+    take((text) => !inPlay.has(text));
+    take((text) => !hand.includes(text) && !got.includes(text)); // a deck smaller than the table: at least not twice in one hand
     while (got.length < n) {
       if (this.whiteDeck.length === 0) this.whiteDeck = this.rng.shuffleIn(WHITE.slice());
       const card = this.whiteDeck.pop();
@@ -99,17 +114,22 @@ class CAHGame extends BaseGame {
   }
 
   /** The next Czar round the table: the seat after the last Czar that's still here. (A cursor over
-   * whoever is present skipped someone each time a player left.) */
+   * whoever is present skipped someone each time a player left.) A phone that's asleep can't judge —
+   * everyone would wait out the clock for a random winner — so connected players go first. */
   nextCzar() {
     for (const id of this.room.players.keys()) if (!this.seats.includes(id)) this.seats.push(id);
     const n = this.seats.length;
     if (!n) return null;
     const from = this.czarId ? this.seats.indexOf(this.czarId) : -1;
+    /** @type {string | null} */
+    let asleep = null;
     for (let k = 1; k <= n; k++) {
       const id = this.seats[(from + k + n) % n];
-      if (this.room.players.has(id)) return id;
+      const p = this.room.players.get(id);
+      if (p && p.connected !== false) return id;
+      if (p && !asleep) asleep = id;
     }
-    return null;
+    return asleep;
   }
 
   /** Played cards go back to their owners (a round that never got judged). */
@@ -159,6 +179,12 @@ class CAHGame extends BaseGame {
     this.nextRound();
   }
 
+  /** Every card we're waiting for is on the table (at least one: with none, the clock decides). A phone
+   * that has slept a while isn't waited for. */
+  cardsIn() {
+    return this.submissions.size > 0 && this.allIn(this.submissions, this.czarId ? [this.czarId] : []);
+  }
+
   neededSubmissions() {
     return Math.max(0, this.room.players.size - 1); // everyone except the czar
   }
@@ -184,7 +210,7 @@ class CAHGame extends BaseGame {
       if (!Number.isInteger(idx) || idx < 0 || idx >= hand.length) return;
       const text = hand.splice(idx, 1)[0];
       this.submissions.set(playerId, text);
-      if (this.submissions.size >= this.neededSubmissions()) {
+      if (this.cardsIn()) {
         this.finishSubmitting();
       } else {
         this.push();
@@ -235,11 +261,17 @@ class CAHGame extends BaseGame {
     // Replenish everyone who played a card back up to HAND_SIZE.
     for (const playerId of this.submissions.keys()) {
       const hand = this.hands.get(playerId);
-      if (hand) hand.push(...this.drawWhite(HAND_SIZE - hand.length));
+      if (hand) hand.push(...this.drawWhite(HAND_SIZE - hand.length, hand));
     }
     this.phase = 'cah-reveal';
     this.setTimer(REVEAL_MS, () => this.nextRound(), false);
     this.push();
+  }
+
+  /** Is there a room favourite this round? With 2 cards each submitter can only like the other: always
+   * a 1–1 tie that paid both. (A leaver's card doesn't count.) */
+  favBonus() {
+    return this.revealList.filter((e) => !e.gone).length >= 3;
   }
 
   /** The card(s) with the most room votes (ties all count) get FAV_POINTS each. */
@@ -249,8 +281,7 @@ class CAHGame extends BaseGame {
     for (const [voter, i] of this.favVotes) if (counts[i] != null && this.room.players.has(voter)) counts[i] += 1;
     const top = Math.max(0, ...counts);
     this.favourites = [];
-    // With 2 cards each submitter can only like the other: always a 1–1 tie that paid both.
-    if (!top || this.revealList.length < 3) return;
+    if (!top || !this.favBonus()) return;
     counts.forEach((n, i) => {
       if (n !== top || this.revealList[i].gone) return;
       const entry = this.revealList[i];
@@ -270,6 +301,8 @@ class CAHGame extends BaseGame {
     // Their card can't win or be the favourite any more (points would go to nobody). It's marked,
     // not removed: phones pick cards by index.
     for (const e of this.revealList) if (e.playerId === playerId) e.gone = true;
+    // Whoever liked that card picks again (their vote would have beaten the real favourite and paid nobody).
+    for (const [voter, i] of this.favVotes) if (this.revealList[i] && this.revealList[i].gone) this.favVotes.delete(voter);
     const judging = this.phase === 'cah-submit' || this.phase === 'cah-czar';
     if (playerId === this.czarId && judging) {
       // Czar vanished mid-round — no one left to judge: everyone gets their card back, the round again.
@@ -278,7 +311,7 @@ class CAHGame extends BaseGame {
       this.redeal('The Card Czar left — dealing that round again.');
       return;
     }
-    if (this.phase === 'cah-submit' && (this.room.players.size < 2 || this.submissions.size >= this.neededSubmissions())) {
+    if (this.phase === 'cah-submit' && (this.room.players.size < 2 || this.cardsIn())) {
       if (this.room.players.size < 2) this.nextRound(); else this.finishSubmitting();
     } else if (this.phase === 'cah-czar' && this.revealList.every((e) => e.gone)) {
       this.nextRound(); // only the Czar is left with cards to judge: don't make them stare at nothing
@@ -348,6 +381,7 @@ class CAHGame extends BaseGame {
         return {
           gameState: {
             ...base,
+            favBonus: this.favBonus(),
             // The Czar judges them all; everyone else sees them too, to pick a room favourite.
             submissions: this.revealList.map((s, i) => ({ index: i, text: s.text, mine: s.playerId === playerId, gone: !!s.gone })).filter((s) => !s.gone).map(({ gone, ...rest }) => rest),
           },

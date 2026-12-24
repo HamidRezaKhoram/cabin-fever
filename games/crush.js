@@ -38,6 +38,10 @@ class CrushGame extends BaseGame {
     this.noteSeq = 0;
     /** @type {Map<string, string | null>} */
     this.picks = new Map();
+    /** Admirers per player (different people who wrote to them), as the TV shows it. @type {Map<string, number>} */
+    this.admirers = new Map();
+    /** Names at the dock reveal: someone may leave while it plays. @type {Map<string, string>} */
+    this.names = new Map();
     /** @type {Map<string, string[]>} opener cards dealt per player this evening */
     this.cards = new Map();
     /** @type {string[]} reply cards this evening */
@@ -54,6 +58,22 @@ class CrushGame extends BaseGame {
   sent(id) { return this.notes.filter((n) => n.from === id).length; }
   /** Sent all their notes, or said they're done. @param {string} id */
   mingleDone(id) { return this.mingled.has(id) || this.sent(id) >= this.budget(id); }
+  /** Picked, and it still stands: a pick of someone who left or turned 🙈 since gives the ballot back. @param {string} id */
+  hasPicked(id) {
+    const pick = this.picks.get(id);
+    return this.picks.has(id) && (!pick || this.targetable(pick));
+  }
+  picksDone() { return this.allIn({ has: (id) => this.hasPicked(id) }); }
+  /** Count admirers for the TV — not at a moment that tells the room who wrote: with the writer's last
+   * note (they leave the "still writing" row) or when only a couple of people are still writing.
+   * Those wait for the next safe note. @param {string} from */
+  countAdmirers(from) {
+    if (this.mingleDone(from) || this.playerIds().filter((id) => !this.mingleDone(id)).length < 3) return;
+    /** @type {Map<string, Set<string>>} */
+    const by = new Map();
+    for (const n of this.notes) by.set(n.to, (by.get(n.to) || new Set()).add(n.from));
+    this.admirers = new Map([...by].map(([to, who]) => [to, who.size]));
+  }
   /** Notes still waiting for this player's reply (from players still here). @param {string} id */
   toAnswer(id) { return this.notes.filter((n) => n.to === id && !n.reply); }
 
@@ -61,6 +81,7 @@ class CrushGame extends BaseGame {
     if (this.round >= this.totalRounds) return this.gameOver();
     this.round += 1;
     this.notes = [];
+    this.admirers = new Map();
     this.mingled = new Set();
     this.picks = new Map();
     this.pairs = [];
@@ -78,14 +99,15 @@ class CrushGame extends BaseGame {
       // "Up to 3": done after 1 or 2 instead of holding the room for the full clock.
       if (payload.done === true) {
         this.mingled.add(id);
-        if (this.playerIds().every((p) => this.mingleDone(p))) this.toReply(); else this.push();
+        if (this.waitingIds().every((p) => this.mingleDone(p))) this.toReply(); else this.push();
         return;
       }
       const to = String(payload.to || '');
       const text = cleanText(payload.text, 80);
       if (!text || to === id || !this.targetable(to) || this.sent(id) >= this.budget(id)) return false;
       this.notes.push({ id: ++this.noteSeq, from: id, to, text, reply: null });
-      if (this.playerIds().every((p) => this.mingleDone(p))) this.toReply();
+      this.countAdmirers(id);
+      if (this.waitingIds().every((p) => this.mingleDone(p))) this.toReply();
       else this.push();
     } else if (this.phase === 'cr-reply') {
       const note = this.notes.find((n) => n.id === payload.reply && n.to === id);
@@ -95,20 +117,20 @@ class CrushGame extends BaseGame {
       if (this.repliesDone()) this.toPick();
       else this.push();
     } else if (this.phase === 'cr-pick') {
-      if (this.picks.has(id)) return;
+      if (this.hasPicked(id)) return;
       const pick = payload.pick === null ? null : String(payload.pick || '');
       if (pick !== null && (pick === id || !this.targetable(pick))) return false;
       this.picks.set(id, pick);
-      if (this.allIn(this.picks)) this.reveal();
+      if (this.picksDone()) this.reveal();
       else this.push();
     }
   }
 
-  repliesDone() { return this.notes.every((n) => n.reply || !this.room.players.has(n.to)); }
+  repliesDone() { const here = this.waitingIds(); return this.notes.every((n) => n.reply || !here.includes(n.to)); }
 
   toReply() {
     if (this.phase !== 'cr-mingle') return;
-    if (!this.notes.length) return this.toPick();
+    if (this.repliesDone()) return this.toPick(); // no notes, or only to phones that have been asleep a while
     this.phase = 'cr-reply';
     this.setTimer(REPLY_MS, () => this.toPick());
     this.push();
@@ -128,18 +150,20 @@ class CrushGame extends BaseGame {
     const add = (/** @type {string} */ id, /** @type {number} */ n) => { pts[id] = (pts[id] || 0) + n; };
     const here = new Set(this.playerIds());
     const ids = [...this.order.filter((id) => here.has(id)), ...this.playerIds().filter((id) => !this.order.includes(id))];
+    this.names = new Map(ids.map((id) => [id, this.nick(id)]));
+    const pickOf = (/** @type {string} */ id) => (this.hasPicked(id) ? this.picks.get(id) || null : null);
     const done = new Set();
     this.pairs = [];
     for (const a of ids) {
       if (done.has(a)) continue;
-      const b = this.picks.get(a) || null;
-      if (!b || !here.has(b)) {
+      const b = pickOf(a);
+      if (!b) {
         add(a, 0);
         this.pairs.push({ a, b: null, mutual: false, gained: {} });
         done.add(a);
         continue;
       }
-      const mutual = this.picks.get(b) === a;
+      const mutual = pickOf(b) === a;
       if (mutual) {
         add(a, MUTUAL); add(b, MUTUAL);
         done.add(a); done.add(b);
@@ -164,36 +188,40 @@ class CrushGame extends BaseGame {
     this.push();
   }
 
-  onPlayerLeft() {
+  /** @param {string} id */
+  onPlayerLeft(id) {
     if (!this.room.players.size) return;
+    // Their notes go with them, and so do the ones to them: a writer still at it gets that note back.
+    // Whoever was done stays done — back on the TV's "still writing" row, the room would know who they wrote to.
+    for (const p of this.playerIds()) if (this.mingleDone(p)) this.mingled.add(p);
+    this.notes = this.notes.filter((n) => n.from !== id && n.to !== id);
     // Whoever was still to act may be the one who left: move on instead of waiting out the clock.
-    if (this.phase === 'cr-mingle' && this.playerIds().every((p) => this.mingleDone(p))) this.toReply();
+    if (this.phase === 'cr-mingle' && this.waitingIds().every((p) => this.mingleDone(p))) this.toReply();
     else if (this.phase === 'cr-reply' && this.repliesDone()) this.toPick();
-    else if (this.phase === 'cr-pick' && this.allIn(this.picks)) this.reveal();
+    else if (this.phase === 'cr-pick' && this.picksDone()) this.reveal();
   }
 
   // --- views ---------------------------------------------------------------
 
   hostView() {
-    /** @type {Map<string, number>} admirers: notes received (never their content) */
-    const admirers = new Map();
-    for (const n of this.notes) admirers.set(this.nick(n.to), (admirers.get(this.nick(n.to)) || 0) + 1);
     const ids = this.playerIds();
+    const nameOf = (/** @type {string} */ id) => this.names.get(id) || this.nick(id);
     return {
       evening: this.round,
-      admirers: [...admirers].map(([nickname, count]) => ({ nickname, count })).sort((x, y) => y.count - x.count),
+      admirers: [...this.admirers].filter(([id]) => this.targetable(id)).map(([id, count]) => ({ nickname: this.nick(id), count })).sort((x, y) => y.count - x.count),
       notesSent: this.notes.length,
       notesMax: ids.length * NOTES,
       repliesSent: this.notes.filter((n) => n.reply).length,
-      pickedCount: this.picks.size,
+      pickedCount: ids.filter((id) => this.hasPicked(id)).length,
       totalPlayers: this.room.players.size,
       // Who the room is waiting for, by phase (names only).
       waitingOn: (this.phase === 'cr-mingle' ? ids.filter((id) => !this.mingleDone(id))
         : this.phase === 'cr-reply' ? ids.filter((id) => this.toAnswer(id).length)
+          // (Not whoever got their ballot back: that would tell the room who they had picked.)
           : this.phase === 'cr-pick' ? ids.filter((id) => !this.picks.has(id)) : []).map((id) => this.nick(id)),
       pairs: this.phase === 'cr-reveal' ? this.pairs.map((p) => ({
-        a: this.nick(p.a), b: p.b ? this.nick(p.b) : null, mutual: p.mutual,
-        gained: Object.fromEntries(Object.entries(p.gained).map(([k, v]) => [this.nick(k), v])),
+        a: nameOf(p.a), b: p.b ? nameOf(p.b) : null, mutual: p.mutual,
+        gained: Object.fromEntries(Object.entries(p.gained).map(([k, v]) => [nameOf(k), v])),
       })) : [],
       stepMs: REVEAL_STEP_MS,
     };
@@ -208,6 +236,8 @@ class CrushGame extends BaseGame {
     // a mutual one first, then the one you asked for.
     const mine = this.pairs.filter((p) => p.a === id || p.b === id);
     const me = mine.find((p) => p.mutual) || mine.find((p) => p.a === id) || mine[0];
+    const nameOf = (/** @type {string} */ p) => this.names.get(p) || this.nick(p);
+    const pick = this.picks.get(id);
     return {
       gameState: {
         evening: this.round,
@@ -222,9 +252,9 @@ class CrushGame extends BaseGame {
         replyMax: REPLY_MAX,
         inbox, outbox,
         repliesLeft: this.toAnswer(id).length,
-        picked: this.picks.has(id),
-        pick: this.picks.has(id) ? (this.picks.get(id) ? this.nick(/** @type {string} */ (this.picks.get(id))) : null) : undefined,
-        date: me ? { with: me.a === id ? (me.b ? this.nick(me.b) : null) : this.nick(me.a), mutual: me.mutual, askedBy: me.b === id && !me.mutual, gained: me.gained[id] || 0 } : null,
+        picked: this.hasPicked(id),
+        pick: this.hasPicked(id) ? (pick ? this.nick(pick) : null) : undefined,
+        date: me ? { with: me.a === id ? (me.b ? nameOf(me.b) : null) : nameOf(me.a), mutual: me.mutual, askedBy: me.b === id && !me.mutual, gained: me.gained[id] || 0 } : null,
       },
     };
   }

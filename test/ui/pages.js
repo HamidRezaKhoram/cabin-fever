@@ -173,6 +173,35 @@ const { check, errors } = t;
     } finally { await ctx.setOffline(false); }
   });
 
+  await check('the classic voice makes real sound with no voice on this computer: English, French and a long line', async () => {
+    const got = await tv.evaluate(async () => {
+      /** @type {{ peak: number, sec: number }[]} */ const heard = [];
+      const proto = AudioBufferSourceNode.prototype;
+      const start = proto.start;
+      proto.start = function (...a) {
+        const b = this.buffer;
+        if (b && b.sampleRate === 22050) heard.push({ peak: b.getChannelData(0).reduce((m, x) => Math.max(m, Math.abs(x)), 0), sec: b.duration });
+        return start.apply(this, a);
+      };
+      const { host, i18n } = window.Rumpus;
+      const was = host.voice(), lang = i18n.lang(), on = host.isEnabled();
+      try {
+        host.setEnabled(true);
+        host.setVoice('classic');
+        for (const [l, line] of [['en', 'What would the raccoon say?'], ['fr', 'Regardez tous la télé.'], ['en', 'Everybody look at the screen now, please. '.repeat(12)]]) {
+          i18n.setLang(l);
+          const n = heard.length;
+          host.say(line);
+          for (let i = 0; i < 160 && heard.length === n; i++) await new Promise((r) => setTimeout(r, 50));
+        }
+      } finally { proto.start = start; i18n.setLang(lang); host.setVoice(was); host.setEnabled(on); }
+      return heard;
+    });
+    assert.strictEqual(got.length, 3, `every line was played (${JSON.stringify(got)})`);
+    for (const h of got) assert.ok(h.peak > 0.2, `not silent (${JSON.stringify(got)})`);
+    assert.ok(got[2].sec > 15, 'the long line is read to its end');
+  });
+
   await check('the game is cached in the browser; a new deploy downloads only the files that changed', async () => {
     const reg = await tv.evaluate(async () => { const r = await navigator.serviceWorker.ready; return !!r.active; });
     assert.ok(reg, 'service worker active');
@@ -441,6 +470,24 @@ const { check, errors } = t;
         await ph.waitForSelector('#game-view:not([hidden])', { timeout: 20000 });
       });
     } finally { await hidden.close(); }
+  });
+
+  await check('a TV computer with no microphone: 📶 says how to allow it, and once allowed it works', async () => {
+    const bare = await chromium.launch(); // no fake microphone or camera: there is none in the container
+    try {
+      const c = await bare.newContext({ viewport: { width: 1280, height: 720 } });
+      const p = await c.newPage();
+      await p.goto(`${BASE}host`);
+      const press = async () => {
+        await p.evaluate(() => document.dispatchEvent(new CustomEvent('cf:lan-help')));
+        await p.click('.lan-help [data-lan="allow"]', { timeout: 10000 });
+        await p.waitForFunction(() => !document.querySelector('.lan-help [data-lan="allow"]'), null, { timeout: 10000 });
+        return (await p.textContent('.lan-help')) || '';
+      };
+      assert.match(await press(), /Site settings/);
+      await c.grantPermissions(['microphone'], { origin: new URL(BASE).origin });
+      assert.match(await press(), /Done/);
+    } finally { await bare.close(); }
   });
 
   await check('no page errors anywhere', async () => { assert.deepStrictEqual(errors, []); });

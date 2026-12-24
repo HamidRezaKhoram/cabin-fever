@@ -15,7 +15,7 @@ const VOICES = ['af_heart', 'am_michael', 'bf_emma', 'bm_george'];
 const CACHE_BYTES = 48 * 1024 * 1024;
 
 /** @typedef {{ cached: boolean, queueMs: number, inferenceMs: number, encodeMs: number }} VoiceTiming */
-/** @typedef {{ id: number, text: string, voice: string, done: (r: { rate?: number, samples?: Float32Array, inferenceMs?: number, error?: string }) => void, gone: () => boolean, queuedAt: number, startedAt: number, observe: (timing: VoiceTiming) => void }} Job */
+/** @typedef {{ id: number, text: string, voice: string, done: (r: { rate?: number, samples?: Float32Array, inferenceMs?: number, error?: string }) => void, gone: () => boolean, queuedAt: number, startedAt: number, background: boolean, observe: (timing: VoiceTiming) => void }} Job */
 
 /** @type {any} */
 let worker = null;
@@ -25,6 +25,8 @@ const queue = [];
 /** @type {Job | null} */
 let busy = null;
 let seq = 0;
+/** Times the voice was started again after its thread died. */
+let restarts = 0;
 /** @type {Map<string, Buffer>} WAV by voice + text */
 const cache = new Map();
 let cacheBytes = 0;
@@ -45,9 +47,10 @@ function start(dir) {
     // RUMPUS_VOICE_DTYPE picks another precision in the same folder (if its file is there).
     worker = new Worker(path.join(__dirname, 'voice-worker.mjs'), { workerData: { dir: path.join(dir, 'model'), dtype: process.env.RUMPUS_VOICE_DTYPE || dtypeOf(dir) } });
   } catch (e) { state = 'failed'; return; }
+  let up = false;
   worker.unref();
   worker.on('message', (/** @type {any} */ m) => {
-    if (m.ready) { state = 'ready'; console.log(`  narrator: natural voice ready (server, ${process.env.RUMPUS_VOICE_DTYPE || dtypeOf(dir)})`); return pump(); }
+    if (m.ready) { up = true; state = 'ready'; console.log(`  narrator: natural voice ready (server, ${process.env.RUMPUS_VOICE_DTYPE || dtypeOf(dir)})`); return pump(); }
     if (m.failed) {
       state = 'failed';
       console.log(`  narrator: server voice not available (${m.failed.split('\n')[0]}); the TV makes its own`);
@@ -57,7 +60,13 @@ function start(dir) {
     if (busy && m.id === busy.id) { const j = busy; busy = null; j.done(m); pump(); }
   });
   worker.on('error', (/** @type {Error} */ e) => { state = 'failed'; console.warn('[voice] worker error:', e.message); flushFailed(); });
-  worker.on('exit', () => { if (state !== 'failed') state = 'failed'; flushFailed(); });
+  worker.on('exit', () => {
+    const wasUp = up;
+    up = false;
+    state = 'failed';
+    flushFailed();
+    if (wasUp && restarts < 3) { restarts++; state = 'off'; start(dir); } // it worked before: start it again
+  });
 }
 
 function flushFailed() {
@@ -68,8 +77,9 @@ function flushFailed() {
 
 function pump() {
   if (state !== 'ready' || busy) return;
-  while (queue.length && queue[0].gone()) queue.shift(); // the TV moved on: skip
-  const j = queue.shift();
+  for (let i = queue.length - 1; i >= 0; i--) if (queue[i].gone()) queue.splice(i, 1); // the TV moved on: skip
+  // A line being spoken goes before one only being prepared.
+  const [j] = queue.splice(Math.max(0, queue.findIndex((q) => !q.background)), 1);
   if (!j) return;
   busy = j;
   j.startedAt = performance.now();
@@ -104,9 +114,11 @@ function remember(key, w) {
  * One part of a line as WAV. `gone()` says the asker left (skip it if not started).
  * `observe` receives queue/inference/encode timings once a cached or synthesized result is ready.
  * @param {string} text @param {string} voice @param {() => boolean} gone
- * @param {(timing: VoiceTiming) => void} [observe] @returns {Promise<Buffer | null>}
+ * @param {(timing: VoiceTiming) => void} [observe]
+ * @param {boolean} [background] only being prepared: lines being spoken go first
+ * @returns {Promise<Buffer | null>}
  */
-function speak(text, voice, gone, observe = () => {}) {
+function speak(text, voice, gone, observe = () => {}, background = false) {
   const v = VOICES.includes(voice) ? voice : VOICES[0];
   const key = v + '|' + text;
   const hit = cache.get(key);
@@ -119,7 +131,7 @@ function speak(text, voice, gone, observe = () => {}) {
   return new Promise((resolve) => {
     /** @type {Job} */
     const job = {
-      id: ++seq, text, voice: v, gone, queuedAt: performance.now(), startedAt: 0, observe,
+      id: ++seq, text, voice: v, gone, queuedAt: performance.now(), startedAt: 0, observe, background,
       done: (r) => {
         if (!r.samples || !r.rate) return resolve(null);
         const encodeAt = performance.now();

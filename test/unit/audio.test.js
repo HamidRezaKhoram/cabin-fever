@@ -109,6 +109,11 @@ test('sentence chunks use punctuation boundaries, never an arbitrary four-word p
     ['When the final scores are ready,', 'every player should celebrate the winner together']);
   assert.deepStrictEqual(narrator.parts('When the final scores are ready, celebrate, because everyone here played a brilliant game tonight'),
     ['When the final scores are ready, celebrate,', 'because everyone here played a brilliant game tonight']);
+  for (const t of ['word '.repeat(100).trim(), 'a'.repeat(600), `${'b'.repeat(240)} ${'word '.repeat(80)}`.trim()]) {
+    const cut = narrator.parts(t);
+    assert.ok(cut.every((/** @type {string} */ x) => x.length <= 250), 'the model takes 300 letters at a time');
+    assert.strictEqual(cut.join('').replace(/ /g, ''), t.replace(/ /g, ''), 'and nothing is lost');
+  }
   assert.deepStrictEqual(narrator.parts('Hi! Yes!'), ['Hi!', 'Yes!'], 'tiny clauses never merge across sentence prosody');
   assert.deepStrictEqual(narrator.parts('The winner is finally here, and what a remarkable comeback it was — everybody deserves another round'),
     ['The winner is finally here,', 'and what a remarkable comeback it was —', 'everybody deserves another round']);
@@ -185,7 +190,7 @@ test('replacement fades the old line before the new one starts: no post-fade ove
 test('classic Docker narration uses the shared player and unlock is awaited before reporting success', () => {
   const host = fs.readFileSync(path.join(ROOT, 'public/host-character.js'), 'utf8');
   assert.ok(!host.includes("new Audio('/api/tts"), 'no separate HTMLAudio output stream');
-  assert.match(host, /await c\.resume\(\)/);
+  assert.match(host, /await \(unlocked \? Promise\.race\(\[c\.resume\(\), .*\]\) : c\.resume\(\)\)/); // a dead sound output can't hold the line for ever
   assert.match(host, /const ctx = await audio\(\)/);
   assert.match(host, /playback\(ctx\)\.schedule\(buf, \{ last: true \}\)/);
   assert.match(host, /await classic\(t, false\)/);

@@ -359,11 +359,25 @@ function stuckWatch(onStuck) {
     },
   };
 }
+/** This phone's name for the TV's stuck check: kept over a reload. Not the seat's device id — that is a
+ * credential, and this one goes through the public broker. */
+function knockId() {
+  const fresh = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  try {
+    const old = localStorage.getItem('cf.knock');
+    if (old) return old;
+    localStorage.setItem('cf.knock', fresh);
+  } catch (e) { /* storage blocked: this page only */ }
+  return fresh;
+}
 const sayStuck = () => { document.dispatchEvent(new CustomEvent('cf:phone-stuck')); };
 
-/** Is the microphone permission there right now? ("Allow this time" runs out, and can be taken back.) */
+/** Is the microphone (or camera: Chrome accepts either) permission there right now? ("Allow this time" runs out, and can be taken back.) */
 async function lanAllowed() {
-  try { return (await navigator.permissions.query(/** @type {any} */ ({ name: 'microphone' }))).state === 'granted'; } catch (e) { return false; }
+  for (const name of ['microphone', 'camera']) {
+    try { if ((await navigator.permissions.query(/** @type {any} */ ({ name }))).state === 'granted') return true; } catch (e) { /* this browser doesn't know it */ }
+  }
+  return false;
 }
 
 /**
@@ -377,10 +391,17 @@ async function showLanAddress(ask = false) {
   try {
     const md = navigator.mediaDevices;
     if (!md || !md.getUserMedia) return false;
-    if (!ask && !await lanAllowed()) return false;
-    const s = await md.getUserMedia({ audio: true });
-    s.getTracks().forEach((t) => t.stop());
-    return true;
+    // Chrome only looks at the permission, not at a stream: once it is there, nothing needs opening.
+    if (await lanAllowed()) return true;
+    if (!ask) return false;
+    for (const want of [{ audio: true }, { video: true }]) {
+      try {
+        const s = await md.getUserMedia(want);
+        s.getTracks().forEach((t) => t.stop());
+        return true;
+      } catch (e) { if (!(e instanceof DOMException && e.name === 'NotFoundError')) return false; } // no microphone here: a camera will do
+    }
+    return false;
   } catch (e) { return false; }
 }
 
@@ -406,6 +427,11 @@ function peerTransport() {
   };
   /** The phone's one Peer (re-made only if the broker drops it for good). @type {any} */
   let mine = null;
+  /** @type {string | null} */
+  let phoneId = null;
+  /** The broker didn't answer: its connection may be dead without saying so (a nap, another Wi-Fi).
+   * The next attempt starts with a new Peer. @param {any} p */
+  const drop = (p) => { if (mine === p) mine = null; try { p.destroy(); } catch (e) { /* gone */ } };
   /** Connection attempts waiting on the phone's Peer. @type {Set<(why: string) => void>} */
   const pending = new Set();
   return {
@@ -413,8 +439,13 @@ function peerTransport() {
       const phones = stuckWatch(sayStuck);
       const peer = new PeerCtor(PREFIX + code, { config: { iceServers: iceServers() } });
       peer.on('connection', (/** @type {any} */ conn) => {
-        phones.knock(conn.peer); // the phone's own Peer id: kept from one attempt to the next
-        conn.on('open', () => { phones.linked(conn.peer); onConn(heartbeat(wrap(conn), { revive: true }), () => linkType(conn.peerConnection)); });
+        // The phone's own id (kept over a reload); a phone still on an older saved version: its Peer id.
+        const m = conn.metadata;
+        const phone = m && typeof m.phone === 'string' ? m.phone.slice(0, 40) : String(conn.peer);
+        phones.knock(phone);
+        // A link that never opens isn't closed by anyone (the phone gives up silently): Chrome allows ~500.
+        const giveUp = setTimeout(() => { if (!conn.open) try { conn.close(); } catch (e) { /* gone */ } }, 20000);
+        conn.on('open', () => { clearTimeout(giveUp); phones.linked(phone); onConn(heartbeat(wrap(conn), { revive: true }), () => linkType(conn.peerConnection)); });
       });
       peer.on('error', (/** @type {any} */ e) => onError(String(e && e.type || e)));
       // Broker blip: stay reachable — but back off. Offline, every reconnect fails at once and
@@ -449,15 +480,21 @@ function peerTransport() {
       pending.add(fail);
       // A deadline for the whole attempt: a broker that never opens (and never errors) must not
       // leave the phone "connecting" forever.
-      const deadline = setTimeout(() => fail('timeout'), 15000);
       const peer = mine;
+      const deadline = setTimeout(() => { if (!settled && !peer.open) drop(peer); fail('timeout'); }, 15000);
       const go = () => {
         if (settled) return;
         // JSON is several times faster than PeerJS's default binary packing for our state objects.
-        const conn = peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
+        const conn = peer.connect(PREFIX + code, { reliable: true, serialization: 'json', metadata: { phone: phoneId || (phoneId = knockId()) } });
         // The broker knew the TV (no peer-unavailable) but no direct link opened in time: the phone
         // and the TV can't reach each other (different networks and no relay).
-        const t = setTimeout(() => { try { conn.close(); } catch (e) { /* closed */ } fail('no-path'); }, 10000);
+        const t = setTimeout(() => {
+          const pc = conn.peerConnection;
+          const answered = !!(pc && pc.remoteDescription); // the TV replied through the broker
+          try { conn.close(); } catch (e) { /* closed */ }
+          if (!answered && !settled) drop(peer);
+          fail(answered ? 'no-path' : 'timeout');
+        }, 10000);
         conn.on('open', () => {
           clearTimeout(t);
           if (settled) { conn.close(); return; }

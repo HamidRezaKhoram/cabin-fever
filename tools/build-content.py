@@ -195,6 +195,8 @@ cah = json.loads((VENDOR / 'cah.json').read_text()) if (VENDOR / 'cah.json').exi
 nhie = json.loads((VENDOR / 'never-have-i-ever.json').read_text()) if (VENDOR / 'never-have-i-ever.json').exists() else []
 
 # ----------------------------------------------------------------- CAH (official packs only)
+# The "Family Edition" pack holds a few cards that aren't: they play only with 18+ on.
+CAH_NOT_FAMILY = re.compile(r"\b(fuck\w*|bitch\w*|naked|nipples?|boob\w*|fetish|sexy|pubes|pearl necklace|waterboarding)\b", re.I)
 cah_black, cah_white = [], []
 if cah:
     for pack in cah['packs']:
@@ -207,15 +209,16 @@ if cah:
             # Skip instruction cards ("Instead of playing a card…") — they need house rules we don't have.
             if '____' not in text and not text.rstrip().endswith('?'):
                 continue
-            cah_black.append({'text': text, 'pick': b['pick'], 'a': not family, 'src': SRC_LABEL['cah']})
+            cah_black.append({'text': text, 'pick': b['pick'], 'a': not family or bool(CAH_NOT_FAMILY.search(text)), 'src': SRC_LABEL['cah']})
         for i in pack['white']:
-            cah_white.append({'text': clean(cah['white'][i]), 'a': not family, 'src': SRC_LABEL['cah']})
+            text = clean(cah['white'][i])
+            cah_white.append({'text': text, 'a': not family or bool(CAH_NOT_FAMILY.search(text)), 'src': SRC_LABEL['cah']})
     cah_black = dedupe(cah_black, lambda x: x['text'])
     cah_white = dedupe(cah_white, lambda x: x['text'])
     # Our original Campfire Quips prompts double as Rainy Day Cards prompt cards ("…: ____.").
     pf, pa = read_txt('punchline.txt')
     extra = [{'text': f'{t}: ____.', 'pick': 1, 'a': False} for t in pf] + [{'text': f'{t}: ____.', 'pick': 1, 'a': True} for t in pa]
-    write('cah-black', dedupe([b for b in cah_black if b['pick'] == 1] + extra, lambda x: x['text']), 1000)
+    write('cah-black', dedupe([b for b in cah_black if b['pick'] == 1 and len(b['text']) <= 200] + extra, lambda x: x['text']), 1000)
     write('cah-white', cah_white, 1000)
 
 # ----------------------------------------------------------------- Campfire Quips
@@ -399,6 +402,8 @@ for key, (tpl, unit, scale) in WD_TEMPLATES.items():
         if v is None or v <= 0:
             continue
         label = r['label'][:-6] if key == 'river_length' and r['label'].endswith(' River') else r['label']
+        if key == 'river_length' and label.startswith('River '):
+            label = label[6:]  # "the River Thames river"
         ans = round(v * scale, 1) if scale != 1 else round(v)
         closest.append({'q': tpl.format(label), 'answer': ans, 'unit': unit, 'a': False, 'src': wd_src(r)})
 for r in wd.get('birth_name', []):
@@ -472,6 +477,12 @@ for fact in fib:
 # A definition that lost its end, or kept wiki markup ("20px&", "[...]"), gives itself away.
 fib = [x for x in fib if x['answer'] and not (x['cat'] == 'Curious words' and re.search(r'\s$|px&|\[', str(x['answer'])))]
 
+def gives_away(q: str, answer: str) -> bool:
+    """The answer stands in the question ("Emma Woodhouse, handsome…" is called Emma)."""
+    said, truth = (' ' + re.sub(r'[\W_]+', ' ', s.lower()).strip() + ' ' for s in (q, answer))
+    return truth in said
+fib = [x for x in fib if not gives_away(str(x['q']), str(x['answer']))]
+
 write('fibbage', dedupe(fib, lambda x: x['q']))
 
 for c in closest:
@@ -514,6 +525,45 @@ for slug, by_country in owid.items():
         closest.append({'q': tpl.format(c=name, y=owid_row['year']), 'answer': fmt(float(owid_row['value'])), 'unit': unit, 'a': False, 'src': 'Our World in Data (CC BY 4.0)'})
 
 closest = [c for c in closest if not OBVIOUS.search(c['q'])]
+# Wrong at the source (Wikidata heights in feet or of the top floor, Open Trivia DB slips): the right
+# number, or None = left out (no single answer, or a hand-written question already asks the same fact).
+CLOSEST_FIX: dict[str, float | None] = {
+    'How tall is Taipei 101, in metres?': 508,
+    'How tall is Petronas Towers, in metres?': 452,
+    'How tall is Trump Tower, in metres?': 202,
+    'How tall is Chrysler Building, in metres?': 319,
+    'How tall is Zifeng Tower, in metres?': 450,
+    'How many chromosomes are in your body cells?': 46,
+    'How tall is Empire State Building, in metres?': None,
+    'How tall is Burj Khalifa, in metres?': None,
+    'How tall is Mount Logan, in metres?': None,
+    'How long is the Nile river, in km?': None,
+    'How many sovereign states are members of the United Nations?': None,
+    'About how many countries are there in the world?': None,
+    'When was the first official international game played?': None,
+    'What is the population of Kuala Lumpur, in millions (roughly)?': None,
+    'How many planets are there in the Solar System?': None,
+    'How many timezones does Russia have?': None,
+    'How many time zones are in Russia?': None,
+    'In which year did the First World War begin?': None,
+    'What year did World War I begin?': None,
+    'What year did World War II end?': None,
+    'What year did the Titanic sink?': None,
+    'In what year did Neil Armstrong and Buzz Aldrin land on the moon?': None,
+    'How many bones are in the human body?': None,
+    'How many dots are on a single die?': None,
+    'How many states are in Australia?': None,
+    'How many spaces are there on a standard Monopoly board?': None,
+    'How many degrees Fahrenheit is 100 degrees Celsius?': None,
+    'When did the website "Facebook" launch?': None,
+    'In what year did Canada stop producing the penny?': None,
+    'In what year did the nuclear power plant in Chernobyl melt down?': None,
+    'In what year did the film "Star Wars: Episode IV – A New Hope" come out?': None,
+}
+for miss in set(CLOSEST_FIX) - {c['q'] for c in closest}:
+    print(f'closest: CLOSEST_FIX has no question "{miss}"')
+closest = [{**c, 'answer': CLOSEST_FIX.get(c['q'], c['answer'])} for c in closest]
+closest = [c for c in closest if c['answer'] is not None]
 write('closest', dedupe(closest, lambda x: x['q']))
 
 # ----------------------------------------------------------------- Campfire Consensus
@@ -588,24 +638,27 @@ for pool_name, src in (('crush-openers', 'crush-openers.txt'), ('crush-replies',
 # with its depth set from how many Wikipedias have an article on it, calibrated on the hand-tiered
 # answers of the same category. An item's answers: [depth, name, alias…]. Wikidata never adds a
 # depth-0 answer (the obvious ones are hand-picked) and never moves a hand-tiered one.
+DD_PLAIN = str.maketrans({'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'ł': 'l', 'đ': 'd', 'ð': 'd', 'þ': 'th', 'ı': 'i'})
+DD_IRREGULAR = {'mice': 'mouse', 'geese': 'goose', 'teeth': 'tooth', 'feet': 'foot', 'men': 'man', 'women': 'woman', 'children': 'child',
+                'wives': 'wife', 'lives': 'life', 'elves': 'elf', 'emus': 'emu', 'gnus': 'gnu', 'menus': 'menu'}
+
 def dd_word(w: str) -> str:
-    """One word made singular, exactly as games/deepend.js keyOf() does."""
-    if len(w) > 4 and w.endswith('ies'):
-        return w[:-3] + 'y'
-    if len(w) > 4 and re.search(r'(ches|shes|xes|sses|oes)$', w):
-        return w[:-2]
+    """One word's match key, exactly as games/deepend.js singular() makes it."""
+    w = DD_IRREGULAR.get(w) or re.sub(r'(wol|hal|cal|shel|lea|loa|thie|scar|hoo|dwar)ves$', r'\1f', re.sub(r'(kni)ves$', r'\1fe', w))
     if len(w) > 3 and w.endswith('s') and not w.endswith('ss') and not w.endswith('us'):
-        return w[:-1]
-    return w
+        w = w[:-1]
+    if len(w) > 3 and w.endswith('ie'):
+        return w[:-2] + 'y'
+    return w[:-1] if len(w) > 3 and re.search(r'(ch|sh|x|ss|o|us)e$', w) else w
 
 def dd_key(s: str) -> str:
     """The game's match key (games/deepend.js keyOf), so two spellings the game treats as one answer are
     merged here too — plus "st." = "saint" for merging names."""
-    s = unicodedata.normalize('NFD', s)
-    s = re.sub(r'[\u0300-\u036f]', '', s).lower().replace('&', ' and ')
+    s = ''.join(c for c in unicodedata.normalize('NFD', s) if unicodedata.category(c) != 'Lm' and not unicodedata.category(c).startswith('M'))
+    s = s.lower().translate(DD_PLAIN).replace('&', ' and ')
     s = re.sub(r'\([^)]*\)', ' ', s)
     s = re.sub(r'\bst\.?\s', 'saint ', s)
-    words = [w for w in re.sub(r'[^a-z0-9 ]+', ' ', s).split() if w]
+    words = ''.join(c if unicodedata.category(c)[0] in 'LN' else ' ' for c in s).split()
     while len(words) > 1 and words[0] in ('the', 'a', 'an', 'some'):
         words.pop(0)
     return ''.join(dd_word(w) for w in words)

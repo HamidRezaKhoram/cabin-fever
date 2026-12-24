@@ -54,20 +54,21 @@ const RANK_POINTS = [300, 200, 100];
 /** A guess as typed on a phone → a number (NaN if it isn't one). Phones in French have a decimal
  * comma ("42,195" km, "3,785" L) — reading every comma as a thousands separator made those guesses
  * ~1000× too big. Both marks: the last one is the decimal point. One comma: thousands only with
- * several commas ("1,234,567") or, in an English room, exactly 3 digits after it ("3,785").
+ * several commas ("1,234,567") or, in an English room, exactly 3 digits after it and 1–3 before
+ * ("3,785", but "0,785" and ",785" are decimals: nobody groups a leading zero).
  * Spaces and apostrophes are thousands separators ("3 785", "3'785").
  * @param {unknown} raw @param {string} [lang] */
 function parseGuess(raw, lang) {
   if (typeof raw === 'number') return raw;
   if (typeof raw !== 'string') return NaN;
-  let s = raw.trim().replace(/[\s\u00a0\u202f']/g, '');
+  let s = raw.trim().replace(/[\s\u00a0\u202f'\u2019]/g, '').replace(/^\u2212/, '-');
   if (!/^[-+]?[\d.,]+$/.test(s)) return NaN;
   const lastDot = s.lastIndexOf('.'), lastComma = s.lastIndexOf(',');
   if (lastDot >= 0 && lastComma >= 0) {
     s = lastComma > lastDot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
   } else if (lastComma >= 0) {
     const commas = (s.match(/,/g) || []).length;
-    const thousands = commas > 1 || (s.length - lastComma - 1 === 3 && lang !== 'fr');
+    const thousands = commas > 1 || (lang !== 'fr' && /^[-+]?[1-9]\d{0,2},\d{3}$/.test(s));
     s = thousands ? s.replace(/,/g, '') : s.replace(',', '.');
   } else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, ''); // "1.234.567"
   return /^[-+]?(\d+\.?\d*|\.\d+)$/.test(s) ? parseFloat(s) : NaN;
@@ -97,7 +98,10 @@ class ClosestGame extends BaseGame {
 
   /** Where the game is, for a TV reload / server restart (core/rooms.js snapshot; todo 2.1). */
   save() {
-    return { round: this.round, totalRounds: this.totalRounds, q: this.q, phase: this.phase, doubled: [...this.doubled] };
+    // A question still open is asked again after the restart, so the Double Downs played on it come back
+    // (like a skipped question). Once it's scored they are spent.
+    const doubled = [...this.doubled].filter((id) => this.phase !== 'cg-guess' || !this.doubling.has(id));
+    return { round: this.round, totalRounds: this.totalRounds, q: this.q, phase: this.phase, doubled };
   }
   /** Pick a saved game up: the current question is asked again (fresh clock); a finished one moves on.
    * @param {any} d */
@@ -194,15 +198,19 @@ class ClosestGame extends BaseGame {
 
   hostView() {
     if (this.phase === 'cg-guess') {
-      return { question: this.q.q, unit: this.q.unit || '', submittedCount: this.guesses.size, totalPlayers: this.room.players.size, source: this.q.src || null };
+      return { question: this.q.q, unit: this.q.unit || '', submittedCount: this.playerIds().filter((id) => this.guesses.has(id)).length, /* not the leavers' */ totalPlayers: this.room.players.size, source: this.q.src || null };
     }
     return { question: this.q.q, result: this.result, source: this.q.src || null };
   }
 
+  /** Could the answer be below zero? iPhone number pads have no minus key, so the phone shows a ± button.
+   * Every temperature question gets it, so the button doesn't give a sub-zero answer away. */
+  signed() { return this.q.answer < 0 || /°|temperature/i.test(`${this.q.q} ${this.q.unit || ''}`); }
+
   /** @param {string} id */
   playerOnly(id) {
     if (this.phase === 'cg-guess') {
-      return { gameState: { question: this.q.q, unit: this.q.unit || '' }, you: { submitted: this.guesses.has(id), canDouble: this.canDouble(id), doubleRisk: DOUBLE_RISK * this.mult() } };
+      return { gameState: { question: this.q.q, unit: this.q.unit || '', signed: this.signed() }, you: { submitted: this.guesses.has(id), canDouble: this.canDouble(id), doubleRisk: DOUBLE_RISK * this.mult() } };
     }
     const me = this.result ? this.result.list.find((e) => e.nickname === this.nick(id)) : null;
     return { gameState: { question: this.q.q, result: this.result }, you: { mine: me || null } };

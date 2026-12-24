@@ -26,6 +26,8 @@ function io() {
   /** @type {(import('./net').Wire & { check?: () => void }) | null} */
   let live = null;
   let tries = 0;
+  /** The player tapped Join since the last "can't reach it": say it again at the next failure. */
+  let asked = false;
 
   /** Try again soon: quickly at first, then every few seconds. */
   const again = () => {
@@ -51,20 +53,25 @@ function io() {
       if (want !== code) { connect(); return; } // the player typed another code meanwhile: open that one
       // The TV exists but no link could be made: almost always a phone on another network than the
       // TV (mobile data, a guest or 5 GHz/2.4 GHz network on its own subnet). Say what to do, every few tries.
-      if (why === 'no-path' && !sock.data.everJoined && tries % 3 === 0) {
+      if (why === 'no-path' && !sock.data.everJoined && (asked || tries % 3 === 0)) {
+        asked = false;
         sock.fire('player:joinError', { reason: "Found the TV, but can't reach it. On the TV, press \"📶 Help phones find the TV\" (also in ⚙ Settings) and Allow. Also check this phone is on the same Wi-Fi as the TV (not mobile data or a guest network). Still trying…" });
       }
       // Many failures in a row that aren't "no such room": the phone can't reach the broker (no
       // internet on this Wi-Fi?). Say so once — the join button comes back — and keep trying.
       if (why !== 'no-room' && tries === 8 && !sock.data.everJoined) sock.fire('player:joinError', { reason: "Can't reach the TV — is this phone online? Still trying…" });
       // A room that vanished for good (the TV page was closed): give up after about a minute.
-      if (why === 'no-room' && (!sock.data.everJoined || tries > 15)) {
+      // (A phone that reloaded with a seat saved in this room: the TV may just be reloading too — a few tries.)
+      if (why === 'no-room' && tries >= (sock.data.everJoined ? 16 : seatIn(want) ? 5 : 0)) {
         // Tell the page the same way the Docker server would.
         sock.fire('player:joinError', { reason: 'No room with that code — is the TV on?' });
         sock.fire('player:rejoinFailed');
       } else again();
     });
   };
+
+  /** Is a seat in this room saved on the phone? @param {string} room */
+  const seatIn = (room) => { try { const s = JSON.parse(localStorage.getItem('rumpus.seat') || 'null'); return !!s && s.code === room; } catch (e) { return false; } };
 
   /** @param {unknown} c */
   const useCode = (c) => {
@@ -78,7 +85,12 @@ function io() {
   // The joining screen sends the code in its first message: open the right room then.
   const emit = sock.emit.bind(sock);
   sock.emit = (/** @type {string} */ ev, /** @type {any[]} */ ...args) => {
-    if ((ev === 'player:joinRoom' || ev === 'player:rejoin') && args[0] && typeof args[0] === 'object') useCode(/** @type {any} */ (args[0]).code);
+    if ((ev === 'player:joinRoom' || ev === 'player:rejoin') && args[0] && typeof args[0] === 'object') {
+      if (ev === 'player:joinRoom') asked = true;
+      // Only the latest request counts: an older one still waiting would be answered first (the wrong name).
+      if (!sock.connected) sock.queue = sock.queue.filter((m) => m.t !== 'e' || (m.ev !== 'player:joinRoom' && m.ev !== 'player:rejoin'));
+      useCode(/** @type {any} */ (args[0]).code);
+    }
     return emit(ev, ...args);
   };
   sock.on('player:joined', () => { sock.data.everJoined = true; });

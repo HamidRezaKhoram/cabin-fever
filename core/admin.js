@@ -32,7 +32,9 @@ function itemFromForm(pool, b) {
   if (pool === 'trivia') {
     const q = t(b.q), correct = t(b.answer, 60), wrong = (Array.isArray(b.wrong) ? b.wrong : []).map((/** @type {unknown} */ w) => t(w, 60)).filter(Boolean);
     if (!q || !correct || wrong.length !== 3) return { error: 'Trivia needs a question, the right answer and 3 wrong answers.' };
-    const choices = [...wrong, correct].sort(() => crypto.randomInt(3) - 1);
+    if (new Set([...wrong, correct].map((x) => x.toLowerCase())).size !== 4) return { error: 'The four answers must all be different.' };
+    const choices = [...wrong];
+    choices.splice(crypto.randomInt(4), 0, correct); // any button, equally often
     return { item: { q, choices, correct: choices.indexOf(correct), cat: t(b.cat, 30) || 'House questions', a } };
   }
   if (pool === 'fibbage') {

@@ -195,7 +195,6 @@
   });
   register('minigames', {
     // The rule, read over the slides (without them the intro is too short to speak over).
-    narrate(s) { const g = s.gameState; return s.phase === 'mg-intro' && g.how ? `${g.miniName}! ${g.rule}` : null; },
     host(s) {
       const g = s.gameState;
       const tag = `<p class="round-tag">Minigame ${g.round} of ${g.totalRounds}</p>`;
@@ -207,7 +206,8 @@
       }
       if (s.phase === 'mg-result') {
         const r = g.result;
-        const head = r.winnerTeam ? (r.winnerTeam === 'tie' ? 'TIE!' : `${teamName(r.winnerTeam)} WINS!`) : r.rows[0] && r.rows[0].gained ? `${esc(r.rows[0].nickname)} WINS!` : 'NOBODY!';
+        const shared = r.rows[1] && r.rows[1].gained && r.rows[1].gained === r.rows[0].gained; // two or more in first place
+        const head = r.winnerTeam ? (r.winnerTeam === 'tie' ? 'TIE!' : `${teamName(r.winnerTeam)} WINS!`) : shared ? 'TIE!' : r.rows[0] && r.rows[0].gained ? `${esc(r.rows[0].nickname)} WINS!` : 'NOBODY!';
         return `${tag}<h1 class="prompt">${esc(g.miniName)}: ${head}</h1>
           ${r.answer != null ? `<p class="big-answer">${mgAnswer(g.mini, r.answer, secs)}</p>` : ''}
           ${g.mini === 'track' && r.track ? mgTrackCanvas(r.track, r.guesses, null, true) : g.mini === 'split' ? mgRope(r.answer, r.guesses, !!g.flip) : ''}
@@ -344,11 +344,11 @@
         btn.addEventListener('pointerdown', (e) => { e.preventDefault(); window.Rumpus.haptic(20); api.send({ tap: 1 }); });
       } else if (btn && kind === 'roast') {
         // No live readout while holding — that would be the clock the game takes away.
-        let t0 = 0;
+        let t0 = 0, holder = -1; // the finger that holds: a second one touching the button changes nothing
         const label = /** @type {HTMLElement} */ (root.querySelector('.mg-count'));
-        btn.addEventListener('pointerdown', (e) => { e.preventDefault(); t0 = performance.now(); btn.classList.add('holding'); btn.textContent = 'ROASTING…'; window.Rumpus.haptic(15); });
-        const release = () => {
-          if (!t0) return;
+        btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (t0) return; holder = e.pointerId; t0 = performance.now(); btn.classList.add('holding'); btn.textContent = 'ROASTING…'; window.Rumpus.haptic(15); });
+        const release = (/** @type {PointerEvent} */ e) => {
+          if (!t0 || e.pointerId !== holder) return;
           const ms = Math.round(performance.now() - t0);
           t0 = 0;
           btn.classList.remove('holding');
@@ -375,6 +375,7 @@
       if (swat) {
         const hit = new Set(/** @type {number[]} */ ((api.state.you || {}).swats || []));
         const label = /** @type {HTMLElement} */ (root.querySelector('[data-mg-swats]'));
+        label.textContent = `${hit.size} swatted`;
         /** @type {{ x: number, y: number, t: number }[]} */
         const splats = [];
         const live = () => { const t = now() - g.playStart; return (g.bugs || []).map((/** @type {any} */ b, /** @type {number} */ i) => ({ ...b, i })).filter((/** @type {any} */ b) => !hit.has(b.i) && t >= b.at && t <= b.at + b.life); };
@@ -392,7 +393,8 @@
           e.preventDefault();
           const r = swat.getBoundingClientRect();
           const px = e.clientX - r.left, py = e.clientY - r.top;
-          const best = live().find((/** @type {any} */ b) => Math.hypot((b.x / 100) * r.width - px, (b.y / 100) * r.height - py) < 44);
+          const far = (/** @type {any} */ b) => Math.hypot((b.x / 100) * r.width - px, (b.y / 100) * r.height - py);
+          const best = live().filter((/** @type {any} */ b) => far(b) < 44).sort((/** @type {any} */ a, /** @type {any} */ b) => far(a) - far(b))[0];
           if (!best) { window.Rumpus.haptic(5); return; }
           hit.add(best.i);
           splats.push({ x: px, y: py, t: 0 });
@@ -404,12 +406,15 @@
       // Dock Balance: the ring drifts on a fixed path; count the time the finger is inside it.
       const bal = /** @type {HTMLCanvasElement | null} */ (root.querySelector('[data-mg-balance]'));
       if (bal) {
-        let inside = 0, frames = 0, sent = false;
+        // Time inside out of the time the round has run: counted in frames, a phone that slept (or was
+        // reloaded) after a good second kept its 100%. A frame gap counts for 0.25 s at most.
+        let inside = 0, frames = 0, sent = false, lastT = 0;
+        const pct = () => (lastT > 0 ? Math.min(100, Math.round((100 * inside) / lastT)) : 0);
         /** @type {{ x: number, y: number } | null} */
         let finger = null;
         const label = /** @type {HTMLElement} */ (root.querySelector('[data-mg-bal]'));
         const ring = (/** @type {number} */ t) => ({ x: 0.5 + 0.32 * Math.sin((t / 1000) * g.ax + g.px), y: 0.5 + 0.32 * Math.sin((t / 1000) * g.ay + g.py) });
-        const send = () => { if (sent) return; sent = true; api.send({ balance: frames ? Math.round((100 * inside) / frames) : 0 }); };
+        const send = () => { if (sent) return; sent = true; api.send({ balance: pct() }); };
         api.onCleanup(mgCanvas(bal, (c, w, h) => {
           const t = now() - g.playStart;
           const p = ring(t);
@@ -417,18 +422,18 @@
           c.fillStyle = '#13284a'; c.fillRect(0, 0, w, h);
           const cx = p.x * w, cy = p.y * h;
           const isIn = !!finger && Math.hypot(finger.x - cx, finger.y - cy) <= R;
-          if (t >= 0 && !sent) { frames++; if (isIn) inside++; }
+          if (t >= 0 && !sent) { frames++; if (isIn) inside += Math.min(250, t - lastT); lastT = t; }
           c.strokeStyle = isIn ? '#7ed957' : '#ffd23f'; c.lineWidth = 8; c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.stroke();
           if (finger) { c.fillStyle = '#fff'; c.fillRect(finger.x - 5, finger.y - 5, 10, 10); }
-          if (frames % 10 === 0) label.textContent = `${frames ? Math.round((100 * inside) / frames) : 0}% inside`;
+          if (frames % 10 === 0) label.textContent = `${pct()}% inside`;
           // Tell the server how it's going about once a second: if the round is ended early, this counts.
-          if (!sent && frames && frames % 60 === 0) api.send({ balance: Math.round((100 * inside) / frames), partial: true });
+          if (!sent && frames && frames % 60 === 0) api.send({ balance: pct(), partial: true });
           if (g.endsAt && now() > g.endsAt - 400) send();
         }));
         const move = (/** @type {PointerEvent} */ e) => { const r = bal.getBoundingClientRect(); finger = { x: e.clientX - r.left, y: e.clientY - r.top }; };
         bal.addEventListener('pointerdown', (e) => { e.preventDefault(); bal.setPointerCapture(e.pointerId); move(e); });
         bal.addEventListener('pointermove', move);
-        bal.addEventListener('pointerup', () => { finger = null; });
+        for (const lift of ['pointerup', 'pointercancel']) bal.addEventListener(lift, () => { finger = null; });
       }
       // Canoe Sprint: only LEFT/RIGHT alternation counts.
       const sides = root.querySelectorAll('[data-mg-side]');
@@ -469,10 +474,13 @@
           const len = Number(api.state.gameState.length) || 0;
           if (seq.length >= len) return;
           seq.push(Number(b.dataset.mgColour));
-          const label = /** @type {HTMLElement | null} */ (root.querySelector('[data-mg-seq]'));
-          if (label) label.textContent = '● '.repeat(seq.length) + '○ '.repeat(Math.max(0, len - seq.length));
+          const show = () => {
+            const label = /** @type {HTMLElement | null} */ (root.querySelector('[data-mg-seq]'));
+            if (label) label.textContent = '● '.repeat(seq.length) + '○ '.repeat(Math.max(0, len - seq.length));
+          };
+          show();
           window.Rumpus.haptic(12);
-          if (seq.length === len) api.send({ seq });
+          if (seq.length === len) api.send({ seq: seq.slice() }, (/** @type {boolean} */ ok) => { if (!ok) { seq.length = 0; show(); } }); // a failed send: tap it in again
         };
         root.addEventListener('pointerdown', onTap);
         api.onCleanup(() => root.removeEventListener('pointerdown', onTap));
@@ -581,14 +589,6 @@
   /** What the TV's answer judge (public/judge.js) said about an off-chart answer. @param {string | null} r */
   const ddRobot = (r) => (r === 'fits' ? '🤖 fits: it counts' : r === 'doubt' ? '🤖 doubts it' : r === 'unsure' ? '🤖 not sure' : '');
   register('deepend', {
-    /** @param {any} s */
-    narrate(s) {
-      const g = s.gameState;
-      if (s.phase === 'dd-answer') return `${g.prompt}. Skip the obvious: the rarer it is, the deeper you dive.`;
-      if (s.phase === 'dd-judge') return 'Some of you went off the chart. Does it count?';
-      if (s.phase === 'dd-reveal') return 'Everybody off the dock. Let’s see who hit the bottom.';
-      return null;
-    },
     host(s) {
       const g = s.gameState;
       if (s.phase === 'dd-answer') {
@@ -631,10 +631,10 @@
       const row = you.row;
       const head = !row || row.tier === null ? `<h1>${row && row.text ? 'Belly flop! 💦' : 'You stayed on the dock'}</h1><p>${row && row.note ? esc(row.note) : 'Dive in next time!'}</p>`
         : `<h1>${esc(row.tierName)}! ${row.m} m 🤿</h1><p class="prompt">“${esc(row.text)}” · +${row.gained}</p>${row.note ? `<p>${esc(row.note)}</p>` : ''}`;
-      // 🤯 on the others' answers while the dives play (+25 each to them).
+      // 🤯 on the others' answers while the dives play (+25 each to them, × the stakes).
       const others = ((g.result || {}).rows || []).filter((/** @type {any} */ r) => r.text && r.id !== you.playerId);
       const wowed = new Set(you.wowed || []);
-      return head + (others.length ? `<p class="hint">Never heard of it? 🤯 gives them +25</p><div class="vote-list fill dd-wows">${others.map((/** @type {any} */ r) =>
+      return head + (others.length ? `<p class="hint">Never heard of it? 🤯 gives them +${25 * (g.multiplier || 1)}</p><div class="vote-list fill dd-wows">${others.map((/** @type {any} */ r) =>
         `<button class="vote-btn" data-send="${esc(JSON.stringify({ wow: r.id }))}" aria-pressed="${wowed.has(r.id)}" ${wowed.has(r.id) ? 'disabled' : ''}>🤯 “${esc(r.text)}”</button>`).join('')}</div>` : '');
     },
   });
@@ -650,13 +650,13 @@
       const r = g.result;
       const max = r.tally.length ? r.tally[0].votes : 1;
       return `${roundTag(g)}<h1 class="prompt">${esc(g.prompt)}</h1>
-        <div class="bars">${r.tally.map((/** @type {any} */ t, /** @type {any} */ i) => `
+        <div class="bars ${r.tally.length >= 6 ? 'bars-many' : ''}">${r.tally.map((/** @type {any} */ t, /** @type {any} */ i) => `
           <div class="bar-row ${(r.topIds || []).includes(t.id) ? 'winner' : ''}" style="animation-delay:${(r.tally.length - 1 - i) * 0.6}s">
             <span class="bar-label">${av(t.nickname, 'avatar')} ${esc(t.nickname)}</span>
             <span class="bar" style="width:${(t.votes / max) * 100}%"></span>
             <span class="bar-n">${t.votes}</span>
           </div>`).join('')}</div>
-        ${r.winners.length ? `<p class="big-sub winner-line">The group has spoken: ${r.winners.map((/** @type {any} */ n) => av(n, 'avatar big bob') + ' ' + esc(n)).join(' & ')}!</p>` : '<p>No votes. Cowards.</p>'}
+        ${r.winners.length ? `<p class="big-sub winner-line">The group has spoken: ${r.winners.map((/** @type {any} */ n) => av(n, 'avatar big bob') + ' ' + esc(n)).join(' & ')}!</p>` : r.tally.length ? '<p class="big-sub">No two of you agree!</p>' : '<p>No votes. Cowards.</p>'}
         ${scoredList(r.gained)}`;
     },
     player(s) {
@@ -667,7 +667,7 @@
           g.targets.map((/** @type {any} */ t) => sendBtn({ target: t.id }, av(t.nickname) + ' ' + esc(t.nickname) + (t.id === you.playerId ? ' (you)' : ''))).join('') +
           '</div>';
       }
-      return `<h1>${you.withCrowd ? `With the crowd! +${you.gained || 100}` : you.picked ? 'Against the grain ✗' : 'No vote'}</h1>
+      return `<h1>${you.withCrowd ? `With the crowd! +${you.gained || 100}` : you.picked ? (g.result.winners.length ? 'Against the grain ✗' : 'No two of you agree!') : 'No vote'}</h1>
         <p class="prompt">${g.result.winners.map(esc).join(' & ') || '—'}</p>`;
     },
   });
@@ -704,6 +704,7 @@
           ${count(g.judgedCount, g.totalPlayers, 'herd calls in')}${waitingRow(g.waitingOn, 'deciding')}`;
       }
       return `${roundTag(g)}<h1 class="prompt">${esc(g.prompt)}</h1>
+        ${g.result.groups.length ? '' : '<p class="big-sub">No answers this time. The herd is asleep.</p>'}
         <ol class="answers results suspense">${g.result.groups.map((/** @type {any} */ gr, /** @type {any} */ i, /** @type {any} */ all) => `
           <li class="${gr.top ? 'winner' : ''}${gr.herd ? ' herd' : ''}" style="animation-delay:${(all.length - 1 - i) * 0.5}s">${gr.herd ? '🐑 ' : ''}${esc(gr.label)}
             <span class="votes">×${gr.count}</span>
@@ -716,7 +717,7 @@
       if (s.phase === 'mr-answer') {
         if (you.submitted && you.bet == null) {
           return `<p class="prompt">“${esc(you.answer)}”</p><h2>How many others will say the same?</h2>
-            <p>Call it exactly for bonus points (+${150} · “nobody” +50).</p><div class="bet-row">` +
+            <p>Call it exactly for bonus points (+${150 * (g.multiplier || 1)} · “nobody” +${50 * (g.multiplier || 1)}).</p><div class="bet-row">` +
             Array.from({ length: g.maxBet + 1 }, (_, n) => sendBtn({ bet: n }, String(n), 'vote-btn bet-btn')).join('') + '</div>';
         }
         if (you.submitted) return waiting('Answer + bet locked', `You bet ${you.bet} will match you. Waiting for the others…`);
@@ -731,8 +732,9 @@
           <div class="vote-list fill herd-pick">${answers.map((a, i) => `<button type="button" class="vote-btn herd-opt" data-herd="${i}" aria-pressed="false">${esc(a)}${i === you.mine ? ' <small>(yours)</small>' : ''}</button>`).join('')}</div>
           <button class="wide herd-lock" data-send='{"herd":[]}' disabled>Lock in my herd call</button>`;
       }
+      if (!you.answer) return '<h1>No answer ⏱</h1>'; // (or joined during the reveal)
       return `<h1>${you.matched ? `Matched ${you.matched} other${you.matched === 1 ? '' : 's'}!` : 'All alone ✗'}</h1>
-        <p class="prompt">${esc(you.answer || '(no answer)')}</p>
+        <p class="prompt">${esc(you.answer)}</p>
         ${you.bet != null ? `<p>${you.bet === you.matched ? '🎯 Your bet was spot on!' : `You bet ${you.bet}.`}</p>` : ''}`;
     },
   });
@@ -747,10 +749,12 @@
           <p class="big-sub">Enter a number on your phones! ${T}</p>${count(g.submittedCount, g.totalPlayers, 'guesses in')}`;
       }
       const r = g.result;
+      // Last to first, 0.6 s apart — closer together in a big group, so the winner isn't shown just as the screen ends.
+      const step = Math.min(0.6, 3 / Math.max(1, r.list.length - 1));
       return `${roundTag(g)}<h1 class="prompt">${esc(g.question)}</h1>
         <p class="big-answer">${fmt(r.answer)} ${esc(r.unit)}</p>
         <ol class="answers results suspense${r.list.length > 5 ? ' two-col' : ''}">${r.list.map((/** @type {any} */ e, /** @type {any} */ i) => `
-          <li class="${e.rank === 0 ? 'winner' : ''}" style="animation-delay:${(r.list.length - 1 - i) * 0.6 + 0.8}s">${av(e.nickname)} ${esc(e.nickname)}: ${fmt(e.guess)}${e.exact ? ' <span class="sweep">BULLSEYE!</span>' : ''}${e.double ? ' <span class="streak">🎲</span>' : ''}
+          <li class="${e.rank === 0 ? 'winner' : ''}" style="animation-delay:${+((r.list.length - 1 - i) * step + 0.8).toFixed(2)}s">${av(e.nickname)} ${esc(e.nickname)}: ${fmt(e.guess)}${e.exact ? ' <span class="sweep">BULLSEYE!</span>' : ''}${e.double ? ' <span class="streak">🎲</span>' : ''}
             <span class="byline">(off by ${fmt(+e.off.toFixed(3))})</span>
             ${e.gained ? `<span class="votes">${signed(e.gained)}</span>` : ''}</li>`).join('')}</ol>`;
     },
@@ -761,9 +765,10 @@
         return `${roundTag(g)}<h2 class="prompt">${esc(g.question)}</h2>
           ${you.canDouble ? `<button type="button" class="ghost-btn dd-toggle" data-dd aria-pressed="false">🎲 Double Down? ×2 if you finish in the top half · −${you.doubleRisk || 200} if not (once per game)</button>` : ''}
           <form class="number-form">
-            <input name="number" type="text" inputmode="decimal" pattern="-?[0-9.,]+" autocomplete="off"
+            <input name="number" type="text" inputmode="decimal" pattern="[\\-+\u2212]?[0-9.,'\u2019\\s]+" autocomplete="off"
               placeholder="Your guess${g.unit ? ' (' + esc(g.unit) + ')' : ''}" required>
             <button type="submit">Lock it in</button>
+            ${g.signed ? '<button type="button" class="ghost-btn" data-cg-sign aria-label="Above or below zero">+ / −</button>' : ''}
           </form>`;
       }
       const m = you.mine;
@@ -771,21 +776,35 @@
         <p class="prompt">Answer: ${fmt(g.result.answer)} ${esc(g.result.unit)}</p>
         ${m ? `<p>You said ${fmt(m.guess)}${m.gained ? ` — ${signed(m.gained)}` : ''}</p>` : ''}`;
     },
+    bind(root) {
+      const sign = /** @type {HTMLElement | null} */ (root.querySelector('[data-cg-sign]'));
+      const input = /** @type {HTMLInputElement | null} */ (root.querySelector('.number-form input'));
+      if (!sign || !input) return;
+      sign.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the keyboard open
+      sign.addEventListener('click', () => {
+        input.value = /^\s*[-\u2212]/.test(input.value) ? input.value.replace(/^\s*[-\u2212]/, '') : '-' + input.value.replace(/^\s*\+/, '');
+        input.focus({ preventScroll: true });
+      });
+    },
   });
 
   // ---------------------------------------------------------------- Porch Confessions
   /** Porch Confessions phone: this phone's truth/lie calls while judging (author id → true = real). @type {Map<string, boolean>} */
   const ttCalls = new Map();
   let ttKey = '';
+  /** The screen's sender while judging, and the clock that locks in what's picked when time runs out. @type {((payload: any) => void) | null} */
+  let ttSend = null;
+  /** @type {number | null} */
+  let ttTimer = null;
+  const ttStop = () => { if (ttTimer) window.clearTimeout(ttTimer); ttTimer = null; };
+  /** (Re)start that clock: a vote to hurry moves it. The server waits 1.2 s longer for this. @param {number | null} [endsAt] */
+  const ttAutoLock = (endsAt) => {
+    ttStop();
+    const left = endsAt ? endsAt - window.Rumpus.time.now() : 0;
+    if (left <= 0) return;
+    ttTimer = window.setTimeout(() => { ttTimer = null; if (ttSend && ttCalls.size) ttSend({ calls: Object.fromEntries(ttCalls) }); }, left + 100);
+  };
   register('twotruths', {
-    /** @param {any} s */
-    narrate(s) {
-      const g = s.gameState;
-      if (s.phase === 'tt-write') return `Confess: ${g.prompt}. Some of you are telling the truth. Some of you… are not.`;
-      if (s.phase === 'tt-judge') return 'Real, or made up? Call it.';
-      if (s.phase === 'tt-reveal' && g.current) return g.current.lie ? `${g.current.author} made that up!` : `That really happened to ${g.current.author}!`;
-      return null;
-    },
     host(s) {
       const g = s.gameState;
       const head = `${roundTag(g)}<p class="big-sub tt-confess">Confess…</p><h1 class="prompt">${esc(g.prompt)}</h1>`;
@@ -800,13 +819,14 @@
       const c = g.current;
       // The reveal keeps the question but not "Confess…": with 28 px labels the screen was too full (UI test, 60% zoom).
       const head2 = `${roundTag(g)}<h1 class="prompt">${esc(g.prompt)}</h1>`;
-      if (g.empty) return `${head2}<p class="big-sub">Not enough confessions came in — new prompt coming up!</p>`;
+      if (g.empty) return `${head2}<p class="big-sub">Not enough confessions came in${g.last ? ' — that was the last round!' : ' — new prompt coming up!'}</p>`;
       if (!c || g.done) {
         return `${head2}<ol class="answers results tt-done">${(g.revealed || []).map((/** @type {any} */ x) => `<li class="${x.lie ? 'lie' : 'winner'}">${av(x.author)} ${esc(x.author)}: ${esc(x.text)} <span class="votes">${x.lie ? '🤥 LIE' : '✅ TRUE'}</span></li>`).join('')}</ol>
           ${scoredList(g.gained)}`;
       }
-      const voters = (/** @type {string[]} */ list) => list.map((n) => av(n)).join('') || '<small>nobody</small>';
-      return `${head2}<div class="tt-card">
+      const voters = (/** @type {string[]} */ list) => list.map((n) => av(n) || ` ${esc(n)} `).join('') || '<small>nobody</small>'; // (left: no picture, so the name)
+      // Keyed: each confession is a new card, so its stamp waits and pops in again.
+      return `${head2}<div class="tt-card" data-key="tt-${g.revealed.length}">
           <p class="tt-by">${av(c.author, 'avatar bob')} ${esc(c.author)} confessed:</p>
           <p class="big-answer">“${esc(c.text)}”</p>
           <p class="tt-stamp ${c.lie ? 'lie' : 'true'}">${c.lie ? '🤥 MADE IT UP!' : '✅ IT\'S TRUE!'}</p>
@@ -815,7 +835,7 @@
     },
     player(s) {
       const g = s.gameState, you = s.you;
-      const key = `${g.round}|${s.phase}`;
+      const key = `${g.round}|${g.prompt}|${s.phase}`; // (the prompt: round 1 of the next game isn't this one)
       if (key !== ttKey) { ttKey = key; ttCalls.clear(); }
       if (s.phase === 'tt-write') {
         if (you.submitted) return waiting('Confession in', 'Poker face on 😐');
@@ -825,9 +845,10 @@
           ${you.canSwitch ? `<button type="button" class="ghost-btn" data-send='{"switchToLie":true}'>Nothing true comes to mind → lie instead</button>` : ''}`;
       }
       if (s.phase === 'tt-judge') {
-        if (you.judged) return waiting('Calls in', 'Let\'s see who was honest…');
+        if (you.judged) { ttStop(); return waiting('Calls in', 'Let\'s see who was honest…'); }
+        ttAutoLock(g.endsAt);
         const list = /** @type {{ id: string, nickname: string, text: string }[]} */ (g.answers || []);
-        return `<h2>Real or made up?</h2><p class="hint">+100 for every right call</p><ul class="tt-judge">${list.map((a) => {
+        return `<h2>Real or made up?</h2><p class="hint">+${100 * (g.multiplier || 1)} for every right call</p><ul class="tt-judge">${list.map((a) => {
           const v = ttCalls.get(a.id);
           return `<li><p>${av(a.nickname, 'avatar')} <b>${esc(a.nickname)}</b></p><p class="said">${esc(a.text)}</p>
             <div class="tt-pick"><button type="button" class="vote-btn ${v === true ? 'on' : ''}" data-tt="${esc(a.id)}" data-v="1">✅ Real</button>
@@ -835,12 +856,18 @@
         }).join('')}</ul><button class="wide" data-tt-lock ${ttCalls.size ? '' : 'disabled'}>Lock in ${ttCalls.size}/${list.length}</button>`;
       }
       const c = g.current;
-      if (g.empty) return '<h1>Too quiet! 🤫</h1><p class="prompt">Not enough confessions — new prompt coming up.</p>';
+      if (g.empty) return '<h1>Too quiet! 🤫</h1><p class="prompt">Not enough confessions' + (g.last ? ' — that was the last round.' : ' — new prompt coming up.') + '</p>';
       if (!c || g.done) return `<h1>Round over</h1><p class="prompt">${signed(you.gained)} this round</p>`;
       if (you.isAuthor) return `<h1>${c.lie ? 'Your lie' : 'Your truth'} is up!</h1><p class="prompt">${c.gained ? `You fooled them: +${c.gained}` : 'Nobody fooled 😅'}</p>`;
       return `<h1>${you.right === true ? `Called it! +${100 * (g.multiplier || 1)}` : you.right === false ? 'Fooled ✗' : '📺 Watch the TV'}</h1><p>${esc(c.author)}: ${c.lie ? 'made it up' : 'it really happened'}</p>`;
     },
     bind(root, api) {
+      const s = api.state;
+      if (s.phase === 'tt-judge' && !s.you.judged) {
+        ttSend = api.send;
+        ttAutoLock(s.gameState.endsAt); // (again: the old screen's cleanup, below, ran after player())
+        api.onCleanup(() => { ttSend = null; ttStop(); });
+      }
       root.querySelectorAll('[data-tt]').forEach((b) => b.addEventListener('click', () => {
         const el = /** @type {HTMLElement} */ (b);
         ttCalls.set(el.dataset.tt || '', el.dataset.v === '1');
@@ -928,15 +955,6 @@
   const crNotes = (list, dir) => `<ul class="crush-list">${list.map((n) => `<li class="crush-note"><b>${dir === 'out' ? `To ${esc(n.to)}` : `From ${esc(n.from)}`}:</b> “${esc(n.text)}”
       <br><span class="byline">${n.reply ? `${dir === 'out' ? `↩ ${esc(n.to)} replied` : '↩ You replied'}: <b>${esc(n.reply)}</b>` : dir === 'out' ? '↩ no reply yet' : '↩ not answered yet'}</span></li>`).join('')}</ul>`;
   register('crush', {
-    /** @param {any} s */
-    narrate(s) {
-      const g = s.gameState;
-      if (s.phase === 'cr-mingle') return g.evening === 1 ? 'Welcome to the singles weekend. Slip a note to someone special.' : `Evening ${g.evening}. The dock lights are on.`;
-      if (s.phase === 'cr-reply') return 'Time to answer your admirers.';
-      if (s.phase === 'cr-pick') return 'Who will you ask out tonight?';
-      if (s.phase === 'cr-reveal') { const p = (g.pairs || []).find((/** @type {{ mutual: boolean }} */ x) => x.mutual); return p ? `It's a date: ${p.a} and ${p.b}!` : 'Nobody matched tonight. Ouch.'; }
-      return null;
-    },
     host(s) {
       const g = s.gameState;
       const tag = `<p class="round-tag">Evening ${g.evening} of ${g.totalRounds}${g.multiplier > 1 ? `<span class="double-badge">${g.multiplier}× POINTS</span>` : ''}</p>`;
@@ -953,7 +971,7 @@
     player(s) {
       const g = s.gameState, you = s.you;
       /** @typedef {{ id: string, nickname: string }} Target */
-      const key = `${g.evening}|${s.phase}`;
+      const key = `${g.evening}|${s.phase}|${you.cards.join('|')}`; // (the cards: a game started again is a new evening 1)
       if (key !== crKey) { crKey = key; crTo = null; crLast = null; }
       const sentLine = crLast ? `<p class="crush-sent" role="status">✓ Note sent to <b>${esc(crLast)}</b></p>` : '';
       if (s.phase === 'cr-mingle') {
@@ -1053,6 +1071,9 @@
   /** @type {LcSched | null} the schedule on screen (TV or phone) */
   let lcSched = null;
   let lcScheduledAt = 0;
+  /** TV: how far the sound clock was ahead of the server's when the song was booked (s), the last gap
+   * seen since, and frames until the next look. */
+  const lcSync = { base: 0, gap: 0, wait: 0 };
   // A little melody for the lead loon: the pitch follows the step in the bar.
   const LC_PITCH = [1, 1.125, 1.25, 1.333, 1.5, 1.333, 1.25, 1.125];
 
@@ -1070,12 +1091,13 @@
     const r = m.rhythm;
     r.stop(); // a new schedule replaces whatever was still booked (a song cut short by Skip)
     const ctxNow = r.now(), srvNow = window.Rumpus.time.now();
+    lcSync.base = ctxNow - srvNow / 1000; lcSync.gap = 0; lcSync.wait = 30;
     // Booked early by the TV's output delay, so the call is HEARD on the beat the phones judge and
     // show. (Booked on time, it came out of a TV's speakers 0.1–0.25 s late: the echo the room played
     // back to the sound didn't match the call's grid.)
     const lag = r.latency ? r.latency() : 0;
     const at = (/** @type {number} */ ms) => ctxNow + (ms - srvNow) / 1000 - lag;
-    const future = (/** @type {number} */ ms) => ms > srvNow + 20;
+    const future = (/** @type {number} */ ms) => ms > srvNow + 20 + lag * 1000; // (a sound booked in the past comes out at once)
     const beats = s.beats || 4;
     s.clicks.forEach((c, i) => { if (future(c)) r.click(at(c), i % beats === 0); });
     if (!s.phrases.length) return;
@@ -1101,6 +1123,19 @@
     });
   }
 
+  /** TV, once a second: the song is booked ahead on the sound clock, so if that clock stopped for a while
+   * (the TV paused its audio) the rest came out late against the notes. Book it again once the clock runs
+   * evenly. @param {LcSched} s */
+  function lcCheckAudio(s) {
+    const m = window.Rumpus.music;
+    if (!m || !m.rhythm || !m.rhythm.ready() || lcScheduledAt !== s.startAt || --lcSync.wait > 0) return;
+    const gap = m.rhythm.now() - window.Rumpus.time.now() / 1000 - lcSync.base;
+    const even = Math.abs(gap - lcSync.gap) < 0.04;
+    lcSync.gap = gap;
+    lcSync.wait = even ? 30 : 6; // (moving: look again soon)
+    if (Math.abs(gap) > 0.08 && even) { lcScheduledAt = 0; lcScheduleAudio(s); }
+  }
+
   /** Where are we in the schedule right now? @param {LcSched} s @param {number} t */
   function lcWhere(s, t) {
     const beats = s.beats || 4;
@@ -1112,6 +1147,7 @@
       const mode = t < s.startAt ? 'ready' : t >= s.endAt ? 'done' : s.kind === 'call' && i < beats ? 'count' : 'clicks';
       return { mode, beat: i, bar: Math.floor(i / beats), callNote: false, step: -1, phrase: -1 };
     }
+    if (t < s.startAt) return { mode: 'ready', beat: -1, bar: -1, callNote: false, step: -1, phrase: -1 }; // (counted down twice: 2 1, 4 3 2 1)
     if (t < first) return { mode: 'count', beat: Math.floor((t - s.startAt) / beatMs), bar: -1, callNote: false, step: -1, phrase: -1 };
     const k = Math.floor((t - first) / s.barMs);
     if (k >= s.phrases.length * 2) return { mode: 'done', beat: 0, bar: k, callNote: false, step: -1, phrase: -1 };
@@ -1128,8 +1164,10 @@
   const lcLeads = document.getElementsByClassName('lc-lead');
   const lcTaps = document.getElementsByClassName('lc-tap');
   const lcHwys = document.getElementsByClassName('lc-hwy');
-  /** This phone's own taps this song (server ms), drawn on its highway. @type {number[]} */
+  /** This phone's own taps this song (server ms, less its delay), drawn on its highway. @type {number[]} */
   let lcMine = [];
+  /** This phone's delay as the TV judges it now (it is retuned after each bar), and its last tap. */
+  let lcCalib = 0, lcTapAt = 0;
   let lcBuzzKey = '';
   /**
    * The note highway (TV: notes slide in from the right; phone: they fall from the top). Each note
@@ -1205,6 +1243,7 @@
       return;
     }
     lcIdle = 0;
+    lcCheckAudio(s);
     const w = lcWhere(s, window.Rumpus.time.now());
     const nb = s.beats || 4;
     const dots = (/** @type {number} */ b) => Array.from({ length: nb }, (_, i) => (i === ((b % nb) + nb) % nb ? '●' : '○')).join(' ');
@@ -1250,7 +1289,7 @@
     for (let i = 0; i < lcTaps.length; i++) {
       const el = /** @type {HTMLElement} */ (lcTaps[i]);
       const own = el.dataset.lcLabel || '';
-      const txt = own || (w.mode === 'echo' || w.mode === 'clicks' ? 'TAP!' : w.mode === 'call' ? 'LISTEN…' : w.mode === 'count' ? 'GET READY' : '…');
+      const txt = own || (w.mode === 'echo' || w.mode === 'clicks' ? 'TAP!' : w.mode === 'call' ? 'LISTEN…' : w.mode === 'count' || w.mode === 'ready' ? 'GET READY' : '…');
       if (el.textContent !== txt) el.textContent = txt;
       el.classList.toggle('go', w.mode === 'echo' || w.mode === 'clicks');
     }
@@ -1269,13 +1308,6 @@
   };
 
   register('looncall', {
-    /** @param {any} s */
-    narrate(s) {
-      const r = s.gameState.result;
-      if (s.phase !== 'lc-result' || !r) return null;
-      const top = r.rows.find((/** @type {{ grade: string | null }} */ x) => x.grade === 'Nailed it!');
-      return r.sync ? `In sync ${r.sync} times! Beautiful choir.` : top ? `${top.nickname} nailed it!` : 'The loons are… still learning.';
-    },
     host(s) {
       const g = s.gameState;
       lcSched = g.sched || null;
@@ -1304,6 +1336,7 @@
     player(s) {
       const g = s.gameState, you = s.you;
       lcSched = g.sched || null;
+      lcCalib = Number(you.calib) || 0;
       if (s.phase === 'lc-result') {
         const r = you.result;
         if (!r) return watchTv();
@@ -1316,21 +1349,25 @@
     bind(root, api) {
       const btn = /** @type {HTMLElement | null} */ (root.querySelector('.lc-tap'));
       if (!btn) return;
-      const calib = Number((api.state.you || {}).calib) || 0;
       const fb = /** @type {HTMLElement | null} */ (root.querySelector('.lc-fb'));
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        const t = window.Rumpus.time.now();
+        // When the finger landed, not when a busy page got to it.
+        const held = performance.now() - e.timeStamp;
+        const t = window.Rumpus.time.now() - (held > 0 && held < 500 ? held : 0);
+        // A second finger (or a bouncing one) is the same tap: the closest notes are 160 ms apart.
+        if (Math.abs(t - lcTapAt) < 60) return;
+        lcTapAt = t;
         api.send({ tap: t });
         if (lcSched && (!lcMine.length || lcMine[0] < lcSched.startAt - 1000)) lcMine = [];
-        lcMine.push(t);
+        lcMine.push(t - lcCalib);
         if (lcMine.length > 24) lcMine.shift();
         // Instant feedback on the phone itself (no round trip): judge against the nearest note of
         // the echo bar we're in, with this phone's measured delay — and a buzz you can feel.
         const s = lcSched;
         let kind = 'tap', label = '';
         if (s && s.phrases.length) {
-          const ct = t - calib;
+          const ct = t - lcCalib;
           const notes = s.phrases.flatMap((p) => p.steps.map((st) => p.echoAt + (st * s.barMs) / s.steps));
           const near = notes.reduce((a, b) => (Math.abs(b - ct) < Math.abs(a - ct) ? b : a), Infinity);
           const d = ct - near;
@@ -1479,8 +1516,8 @@
   });
 
   // ---- phone controller: tilt (secure pages) or touch steering (always works)
-  /** @type {{ mode: 'touch' | 'tilt', zero: number[] | null, vec: number[], sentAt: number, sent: string, https: string[] | null, trail: number, n: number }} */
-  const llCtl = { mode: 'touch', zero: null, vec: [0, 0], sentAt: 0, sent: '', https: null, trail: 0, n: 0 };
+  /** @type {{ mode: 'touch' | 'tilt', zero: number[] | null, vec: number[], sentAt: number, sent: string, https: string[] | null, trail: number, n: number, denied: boolean }} */
+  const llCtl = { mode: 'touch', denied: false, zero: null, vec: [0, 0], sentAt: 0, sent: '', https: null, trail: 0, n: 0 };
   /** Send the current vector: at most 15×/s while it changes, and again every 200 ms while it
    * doesn't. Steering goes on the fast channel, where a packet may be lost — the repeat means a lost
    * one (even the last "stop") is put right within 200 ms. `n` rises with every send so the server
@@ -1495,6 +1532,9 @@
     llCtl.n = Math.max(llCtl.n + 1, now);
     send({ tilt: llCtl.vec, n: llCtl.n });
   }
+  const llTiltLabel = () => (llCtl.mode === 'tilt' ? '📱 Tilt on — tap to re-centre' : '📱 Use tilt instead');
+  const llHint = () => (llCtl.mode === 'tilt' ? 'Tilt your phone to glide. Hold it flat to stop.'
+    : llCtl.denied ? 'Your phone turned tilt down. Drag on the circle to steer.' : 'Drag on the circle to steer.');
   const llSecureLink = () => {
     const seat = window.Rumpus.store('rumpus.seat');
     const list = llCtl.https || [];
@@ -1503,16 +1543,6 @@
   };
 
   register('lantern', {
-    /** @param {any} s */
-    narrate(s) {
-      const g = s.gameState;
-      if (s.phase === 'll-intro') return `${g.sceneName}! ${g.rule}`;
-      if (s.phase === 'll-result' && g.result && g.result.rows[0]) {
-        const top = g.result.top || [g.result.rows[0].nickname];
-        return g.result.haul !== null ? `The raft caught ${g.result.haul} lanterns!` : top.length ? `${top.join(' and ')} ${top.length > 1 ? 'glide' : 'glides'} to the top!` : null;
-      }
-      return null;
-    },
     host(s) {
       const g = s.gameState;
       llNames = (g.boats || []).map((/** @type {{ nickname: string }} */ b) => b.nickname);
@@ -1523,7 +1553,7 @@
           <ol class="answers">${r.rows.map((/** @type {any} */ x, /** @type {number} */ i) => `<li class="${(r.top || []).includes(x.nickname) ? 'winner' : ''}">${av(x.nickname)} ${esc(x.nickname)} <span class="votes">+${x.gained}</span></li>`).join('')}</ol>`;
       }
       if (s.phase === 'll-intro') { llTrails = []; llFx = []; window.Rumpus.frame = null; }
-      const strip = (g.boats || []).map((/** @type {{ nickname: string, gained: number }} */ b, /** @type {number} */ i) => `<span class="ll-chip" style="--c:${LL_COLOURS[i % LL_COLOURS.length]}">${av(b.nickname)} ${esc(b.nickname)} <b>${b.gained}</b></span>`).join('');
+      const strip = (g.boats || []).map((/** @type {{ nickname: string, gained: number, gone?: boolean }} */ b, /** @type {number} */ i) => b.gone ? '' : `<span class="ll-chip" style="--c:${LL_COLOURS[i % LL_COLOURS.length]}">${av(b.nickname)} ${esc(b.nickname)} <b>${b.gained}</b></span>`).join('');
       return `${tag}<h1 class="ll-title">${esc(g.sceneName)}</h1><p class="big-sub">${esc(g.rule)} ${s.phase === 'll-play' ? T : ''}</p>
         <canvas class="ll-lake" width="960" height="540"></canvas>
         <div class="ll-strip">${strip}</div>`;
@@ -1545,9 +1575,9 @@
         <p class="ll-you" style="--c:${colour}">⛵ Your boat · <b>${you.gained}</b> pts ${arrow}</p>
         <div class="ll-pad" data-live style="--c:${colour}"><div class="ll-knob"></div></div>
         <div class="ll-modes">
-          ${tiltAvail ? `<button class="ghost-btn" data-ll="tilt">${llCtl.mode === 'tilt' ? '📱 Tilt on — tap to re-centre' : '📱 Use tilt instead'}</button>`
+          ${tiltAvail ? `<button class="ghost-btn" data-ll="tilt">${llTiltLabel()}</button>`
             : link ? `<a class="ghost-btn" href="${esc(link)}">📱 Use tilt (opens the secure link)</a>` : ''}
-          <p class="hint">${llCtl.mode === 'tilt' ? 'Tilt your phone to glide. Hold it flat to stop.' : 'Drag on the circle to steer.'}</p>
+          <p class="hint">${llHint()}</p>
         </div>`;
     },
     bind(root, api) {
@@ -1562,17 +1592,28 @@
       const steer = api.sendFast || api.send;
       const again = setInterval(() => llSend(steer), 100); // the 200 ms repeat (see llSend)
       api.onCleanup(() => clearInterval(again));
+      // The pad goes when the scene ends, and a finger still on it lifts unseen: let go of the steering,
+      // or the boat would set off by itself in the next scene.
+      api.onCleanup(() => { if (llCtl.mode === 'touch') llCtl.vec = [0, 0]; });
+      const btn = root.querySelector('[data-ll="tilt"]'), hint = root.querySelector('.ll-modes .hint');
+      /** The button and the line under it say how you're steering now (not at the next update). */
+      const labels = () => { if (btn) btn.textContent = llTiltLabel(); if (hint) hint.textContent = llHint(); };
       /** @param {PointerEvent} e */
       const fromPointer = (e) => {
         const r = pad.getBoundingClientRect();
         const x = (e.clientX - r.left - r.width / 2) / (r.width / 2), y = (e.clientY - r.top - r.height / 2) / (r.height / 2);
         const m = Math.hypot(x, y);
-        llCtl.mode = 'touch';
+        if (llCtl.mode !== 'touch') { llCtl.mode = 'touch'; labels(); }
         llCtl.vec = m > 1 ? [x / m, y / m] : [x, y];
         show(); llSend(steer);
       };
       pad.addEventListener('pointerdown', (e) => { e.preventDefault(); pad.setPointerCapture(e.pointerId); fromPointer(e); });
-      pad.addEventListener('pointermove', (e) => { if (e.buttons || e.pointerType === 'touch') fromPointer(e); });
+      pad.addEventListener('pointermove', (e) => {
+        if (!e.buttons && e.pointerType !== 'touch') return;
+        // (A finger held down since the last scene reaches this new pad without a pointerdown.)
+        if (!pad.hasPointerCapture(e.pointerId)) pad.setPointerCapture(e.pointerId);
+        fromPointer(e);
+      });
       const stop = () => { if (llCtl.mode === 'touch') { llCtl.vec = [0, 0]; show(); llCtl.sentAt = 0; llSend(steer); } };
       pad.addEventListener('pointerup', stop); pad.addEventListener('pointercancel', stop);
       // Tilt: beta (front/back) and gamma (left/right), relative to how you held it when you turned it on.
@@ -1582,6 +1623,7 @@
         const turn = (screen.orientation && screen.orientation.angle) || 0;
         let gx = e.gamma, by = e.beta;
         if (turn === 90) [gx, by] = [e.beta, -e.gamma]; else if (turn === 270 || turn === -90) [gx, by] = [-e.beta, e.gamma];
+        else if (turn === 180) [gx, by] = [-e.gamma, -e.beta]; // (a tablet held upside down)
         if (!llCtl.zero) llCtl.zero = [gx, by];
         const x = (gx - llCtl.zero[0]) / 25, y = (by - llCtl.zero[1]) / 25;
         const m = Math.hypot(x, y);
@@ -1590,14 +1632,16 @@
       };
       window.addEventListener('deviceorientation', onTilt);
       api.onCleanup(() => window.removeEventListener('deviceorientation', onTilt));
-      const btn = root.querySelector('[data-ll="tilt"]');
       if (btn) btn.addEventListener('click', async () => {
         const DOE = /** @type {any} */ (window.DeviceOrientationEvent);
         if (DOE && typeof DOE.requestPermission === 'function') {
-          try { if ((await DOE.requestPermission()) !== 'granted') return; } catch (err) { return; }
+          let ok = false;
+          try { ok = (await DOE.requestPermission()) === 'granted'; } catch (err) { /* the same as "no" */ }
+          llCtl.denied = !ok;
+          if (!ok) return void labels(); // say so: the tap did nothing you could see
         }
         llCtl.mode = 'tilt'; llCtl.zero = null; // re-centre on the next reading
-        btn.textContent = '📱 Tilt on — tap to re-centre';
+        labels();
       });
       show();
     },
@@ -1669,7 +1713,7 @@
         const v = g.votes;
         mid = `<h1 class="${v.approved ? 'storm-yes' : 'storm-no'}">${v.approved ? '✔ The crew heads out' : '✘ Voted down'}</h1>
           ${v.list ? `<div class="storm-votes">${v.list.map((/** @type {{ nickname: string, yes: boolean }} */ x) => `<span class="${x.yes ? 'yes' : 'no'}">${av(x.nickname)} ${x.yes ? '✔' : '✘'}</span>`).join('')}</div>` : `<p class="big-sub">In the dark: ${v.yes} ✔ · ${v.no} ✘</p>`}
-          ${!v.approved ? `<p class="big-sub">The storm creeps closer… (${g.storm}/3)</p>` : ''}${g.winReason ? `<p class="prompt">${esc(g.winReason)}</p>` : ''}`;
+          ${!v.approved ? `<p class="big-sub">${v.spared ? `Second Wind: the storm holds off… (${g.storm}/3)` : `The storm creeps closer… (${g.storm}/3)`}</p>` : ''}${g.winReason ? `<p class="prompt">${esc(g.winReason)}</p>` : ''}`;
       } else if (s.phase === 'st-crew') mid = `<h1>The crew is at work…</h1>${stCrew(g.crew)}<p class="big-sub">Crew: help or sabotage, secretly ${T}</p>${count(g.playedCount, g.crew.length, 'done')}`;
       else if (s.phase === 'st-reveal') {
         const r = g.reveal;
@@ -1685,6 +1729,8 @@
     },
     player(s) {
       const g = s.gameState, you = s.you;
+      // A crew is picked fresh each time: the same chore and leader in the next game kept the old picks.
+      if (s.phase !== 'st-talk') { stPick.clear(); stPickKey = ''; }
       const allies = you.allies && you.allies.length ? `<p>🦝 Your fellow raccoons: <b>${you.allies.map(esc).join(', ')}</b></p>` : '';
       const spotted = (you.sighting || []).length ? `<p>👀 You saw <b>${you.sighting.map(esc).join('</b> and <b>')}</b> sneaking around the bins — one of them is a raccoon.</p>` : '';
       const card = `<button type="button" class="storm-rolecard ${you.role.side}" data-hold>
@@ -1757,18 +1803,6 @@
       const g = s.gameState;
       if (s.phase === 'st-reveal' && g.reveal) return g.reveal.ok ? null : { shakeAt: g.reveal.cards.length * g.cardMs };
       if (s.phase === 'st-final' && g.winner === 'cottage') return { confettiAt: 500 };
-      return null;
-    },
-    /** The narrator tells the story of the storm. @param {any} s */
-    narrate(s) {
-      const g = s.gameState;
-      if (s.phase === 'st-roles') return 'A storm is rolling in over the lake. Check your secret role — and trust no one.';
-      if (s.phase === 'st-talk') return `${g.choreNames[g.choreIndex]}. ${g.event.name}: ${g.event.desc} ${g.leader}, choose ${g.crewSize} for your crew.`;
-      if (s.phase === 'st-votes') return g.votes && g.votes.approved ? 'The crew heads out into the wind.' : g.storm >= 3 ? 'Too much arguing. The storm is here.' : 'Voted down! The storm creeps closer.';
-      // Said as the cards start to flip, so it mustn't give the result away (the TV shows it at the end).
-      if (s.phase === 'st-reveal') return g.reveal ? 'The crew is back. Let\'s see the cards…' : null;
-      if (s.phase === 'st-accuse') return g.winner === 'cottage' ? 'The cottage is ready. But the raccoons are hunting for the Lookout…' : 'The raccoons win! Now — who were they?';
-      if (s.phase === 'st-final') return 'The masks come off.';
       return null;
     },
   });
@@ -1846,8 +1880,11 @@
     if (ref.startsWith('cfimg:')) return esc(pics.get(ref.slice(6)) || '');
     return /^data:image\//.test(ref) ? esc(ref) : '';
   };
-  /** What this phone last passed on in Message in a Bottle (shown on the waiting screen). @type {{ step: number, image?: string, text?: string } | null} */
+  /** What this phone last passed on in Message in a Bottle (shown on the waiting screen). @type {{ page: string, image?: string, text?: string } | null} */
   let telSent = null;
+  /** The answer box of one step (its key): the same step of another trip is a new box, not this one with its old draft.
+   * @param {string} form @param {{ page?: string }} g */
+  const ownPage = (form, g) => form.replace('<form class="text-form"', `<form class="text-form" data-key="${esc(g.page)}"`);
   /** @param {{ type: string, content: string | null, by: string, favs?: number }} e @param {number} i @param {number} ms */
   const entryHtml = (e, i, ms) => `
     <div class="chain-entry" style="animation-delay:${(i * ms) / 1000}s">
@@ -1904,7 +1941,7 @@
       }
       if (you.submitted) {
         // What you just passed on, so it's clear it went (a fresh pad alone looked like "my drawing was erased").
-        const mine = telSent && telSent.step === g.step ? telSent : null;
+        const mine = telSent && telSent.page === g.page ? telSent : null;
         const sent = mine ? (mine.image ? `<figure class="tel-sent"><img src="${esc(mine.image)}" alt="your drawing"><figcaption>✓ Your drawing was passed on</figcaption></figure>`
           : `<p class="prompt tel-sent">“${esc(mine.text || '')}”</p>`) : '';
         const head = `<h1>Passed it on ✓</h1>${sent}`;
@@ -1916,16 +1953,16 @@
       }
       if (g.stepType === 'write') {
         return `${roundTag(g, 'Step')}<h2>Write something to draw</h2>
-          ${textForm('e.g. ' + you.suggestion, 80)}
+          ${ownPage(textForm('e.g. ' + you.suggestion, 80), g)}
           <button class="ghost-btn" data-fill="${esc(you.suggestion)}">Use “${esc(you.suggestion)}”</button>`;
       }
       if (g.stepType === 'draw') {
         return `${roundTag(g, 'Step')}<p class="draw-prompt">Draw: <strong>${esc(g.prev && g.prev.content)}</strong> <span class="timer" data-live></span></p>
-          <div id="pad" data-live></div><button id="draw-done" class="wide">Done — pass it on</button>`;
+          <div id="pad" data-live data-key="${esc(g.page)}"></div><button id="draw-done" class="wide">Done — pass it on</button>`;
       }
       return `${roundTag(g, 'Step')}<h2>What is this?</h2>
         ${g.prev && g.prev.content ? `<img class="describe-img" src="${pic(g.prev.content)}" alt="">` : '<div class="blank-drawing">(they drew nothing!)</div>'}
-        ${textForm('Describe it…', 80)}`;
+        ${ownPage(textForm('Describe it…', 80), g)}`;
     },
     bind(root, api) {
       const fill = /** @type {HTMLElement | null} */ (root.querySelector('[data-fill]'));
@@ -1955,13 +1992,13 @@
       let sending = false;
       const sendDone = (/** @type {boolean} */ ok) => { sending = false; if (ok) submitted = true; };
       if (padEl) {
-        // Keyed by step: if the screen is rebuilt mid-drawing, the strokes come back.
-        const pad = window.Rumpus.drawPad(padEl, `tel:${g0.step}`);
+        // Keyed by step, trip and game: a screen rebuilt mid-drawing gets its strokes back, and no other drawing does.
+        const pad = window.Rumpus.drawPad(padEl, `tel:${g0.page}`);
         const submit = () => {
           const image = pad.toDataURL();
-          telSent = { step: g0.step, image };
+          telSent = { page: g0.page, image };
           sending = true;
-          api.send({ image }, sendDone);
+          api.send({ image, page: g0.page }, sendDone);
         };
         /** @type {HTMLElement} */ (root.querySelector('#draw-done')).addEventListener('click', () => {
           if (pad.isEmpty() && !confirm('Submit a blank drawing?')) return;
@@ -1975,13 +2012,13 @@
         const input = /** @type {HTMLInputElement | null} */ (root.querySelector('.text-form input'));
         const form = input && input.form;
         const written = () => (input ? window.Rumpus.answerText.normalize(input.value) : '');
-        if (form) form.addEventListener('submit', () => { if (written()) telSent = { step: g0.step, text: written() }; });
+        if (form) form.addEventListener('submit', () => { if (written()) telSent = { page: g0.page, text: written() }; });
         if (input) auto = () => {
           const text = written();
           if (submitted || sending || !text) return;
-          telSent = { step: g0.step, text };
+          telSent = { page: g0.page, text };
           sending = true;
-          api.send({ text }, sendDone);
+          api.send({ text, page: g0.page }, sendDone);
         };
       }
       // Time's up: send whatever they have so it isn't lost. Checked against the latest clock (a

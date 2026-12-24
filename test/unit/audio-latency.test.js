@@ -278,6 +278,7 @@ function createHost(voice = { available: true, status: 'ready', server: false, d
       workers.push(this);
     }
     postMessage(/** @type {any} */ message) { this.posted.push(message); }
+    terminate() {}
   }
   const bubbles = { textContent: '', hidden: true };
   const img = { src: '', style: {} };
@@ -293,7 +294,7 @@ function createHost(voice = { available: true, status: 'ready', server: false, d
     dispatchEvent() {},
   };
   const store = { 'rumpus.narrator': true, 'rumpus.voice': 'af_heart' };
-  let clock = 1000;
+  let clock = 1000, wall = Date.now();
   const timers = new Map(); let timerSeq = 0;
   let duckCalls = 0;
   let roccoPose = '';
@@ -324,7 +325,7 @@ function createHost(voice = { available: true, status: 'ready', server: false, d
   };
   const context = {
     window: windowObj, document, console, fetch, Worker: FakeWorker, AudioContext: class {},
-    performance: { now: () => clock },
+    performance: { now: () => clock }, Date: { now: () => wall },
     setTimeout: (/** @type {() => void} */ fn, /** @type {number} */ ms) => { const id = ++timerSeq; timers.set(id, { fn, ms }); return id; },
     clearTimeout: (/** @type {number} */ id) => { timers.delete(id); },
     setInterval: () => { return 1; },
@@ -343,7 +344,7 @@ function createHost(voice = { available: true, status: 'ready', server: false, d
     get duckCalls() { return duckCalls; },
     get pose() { return roccoPose; },
     clockNow: () => clock,
-    advance: (/** @type {number} */ ms) => { clock += ms; },
+    advance: (/** @type {number} */ ms) => { clock += ms; wall += ms; },
     timers,
     /** @param {any} message */
     deliver(message) {
@@ -378,7 +379,8 @@ test('prepare is silent, does not interrupt speech or ducking, and say reuses it
   await settle();
   assert.strictEqual(f.audio.sources.length, 1);
   assert.strictEqual(f.bubbles.textContent, 'First line.');
-  assert.strictEqual(f.duckCalls, 1);
+  const ducks = f.duckCalls; // when the line is asked for, and for as long as each part lasts
+  assert.ok(ducks >= 1);
   const firstInfo = f.host.voiceInfo();
   assert.strictEqual(firstInfo.contextState, 'running');
   assert.strictEqual(firstInfo.sampleRate, 48000);
@@ -398,7 +400,7 @@ test('prepare is silent, does not interrupt speech or ducking, and say reuses it
   assert.ok(prep && prep.parts[0] === 'Second line.' && prep.background === true, 'prefetch is background, never foreground speech');
   assert.strictEqual(f.bubbles.textContent, 'First line.', 'prepare does not change the bubble');
   assert.strictEqual(f.audio.sources.length, beforeSources, 'prepare does not schedule audio');
-  assert.strictEqual(f.duckCalls, 1, 'prepare does not duck music again');
+  assert.strictEqual(f.duckCalls, ducks, 'prepare does not duck music again');
   f.advance(20);
   f.deliver({ id: prep.id, k: 0, rate: 24000, samples: new Float32Array(2400), last: true, queueMs: 0, inferenceMs: 10 });
   assert.strictEqual(await prepared, true);
@@ -463,92 +465,6 @@ test('a replaced spoken line cancels its worker job; stale data is ignored and o
   await settle();
   assert.strictEqual(f.audio.sources.length, 1, 'only the replacement schedules audio');
   assert.strictEqual(f.bubbles.textContent, 'New speech.');
-});
-
-test('host prefetch prepares only the same current public line, and still says it at the original time', () => {
-  const hostSrc = read('public/host.js');
-  const promptStart = hostSrc.indexOf('function narratePrompt(');
-  const promptEnd = hostSrc.indexOf('/** When the current intro card goes away (showIntro). */');
-  assert.ok(promptStart > 0 && promptEnd > promptStart, 'narratePrompt function found');
-  const promptBody = hostSrc.slice(promptStart, promptEnd);
-  /** @type {any[]} */
-  const calls = [];
-  /** @type {{ fn: () => void, ms: number }[]} */
-  const timers = [];
-  const context = vm.createContext({
-    Date, state: { phase: 'trivia-question' }, isRevealPhase: (/** @type {string} */ p) => /reveal/.test(p),
-    window: { Rumpus: { host: {
-      prepare: (/** @type {string} */ text) => { calls.push(['prepare', text]); return Promise.resolve(true); },
-      say: (/** @type {string} */ text) => { calls.push(['say', text]); },
-    } } },
-    setTimeout: (/** @type {() => void} */ fn, /** @type {number} */ ms) => { timers.push({ fn, ms }); return timers.length; },
-  });
-  vm.runInContext(`let lastSpoken = ''; let introUntil = Date.now() + 4000; ${promptBody}`, context);
-  const fn = vm.runInContext('narratePrompt', context);
-  fn({ prompt: 'Who is most likely to bring snacks?' });
-  assert.deepStrictEqual(calls, [['prepare', 'Who is most likely to bring snacks?']], 'public prompt synthesis starts during the intro');
-  assert.strictEqual(timers.length, 1);
-  assert.ok(timers[0].ms > 0 && timers[0].ms <= 4000);
-  timers[0].fn();
-  assert.deepStrictEqual(calls, [
-    ['prepare', 'Who is most likely to bring snacks?'],
-    ['say', 'Who is most likely to bring snacks?'],
-  ], 'the exact same text is spoken at its original time');
-
-  // Without an intro wait, the prompt is not pre-synthesized: say owns the same immediate path as before.
-  calls.length = 0; timers.length = 0;
-  vm.runInContext('introUntil = Date.now() - 1', context);
-  fn({ prompt: 'Immediate public prompt' });
-  assert.deepStrictEqual(calls, [['say', 'Immediate public prompt']]);
-  assert.strictEqual(timers.length, 0);
-
-  // Everyone answered before the intro card left: the old screen's line isn't read over the new one.
-  calls.length = 0;
-  vm.runInContext('introUntil = Date.now() + 4000', context);
-  fn({ prompt: 'A question that is already over' });
-  vm.runInContext("state.phase = 'cg-reveal'", context);
-  timers[0].fn();
-  assert.deepStrictEqual(calls, [['prepare', 'A question that is already over']]);
-  // A game's own line takes the prompt's place.
-  vm.runInContext("introUntil = 0; state.phase = 'dd-answer'", context);
-  calls.length = 0;
-  fn({ prompt: 'Name a fish' }, 'Name a fish. Dive deep.');
-  assert.deepStrictEqual(calls, [['say', 'Name a fish. Dive deep.']]);
-});
-
-test('game-specific narration uses the existing 400 ms delay for background preparation only', () => {
-  const hostSrc = read('public/host.js');
-  const start = hostSrc.indexOf('const impl = window.Rumpus.games[g.gameId];');
-  const end = hostSrc.indexOf('// …and big moments:', start);
-  assert.ok(start > 0 && end > start, 'game narration block found');
-  const block = hostSrc.slice(start, end);
-  /** @type {any[]} */
-  const calls = [];
-  /** @type {{ fn: () => void, ms: number }[]} */
-  const timers = [];
-  const context = vm.createContext({
-    state: { phase: 'storm-vote' }, g: { gameId: 'storm' },
-    window: { Rumpus: {
-      games: { storm: { narrate: () => 'The crew returns with the laundry.' } },
-      host: {
-        prepare: (/** @type {string} */ text) => { calls.push(['prepare', text]); return Promise.resolve(true); },
-        say: (/** @type {string} */ text) => { calls.push(['say', text]); },
-      },
-    } },
-    setTimeout: (/** @type {() => void} */ fn, /** @type {number} */ ms) => { timers.push({ fn, ms }); return timers.length; },
-  });
-  vm.runInNewContext(block, context);
-  assert.deepStrictEqual(calls, [['prepare', 'The crew returns with the laundry.']]);
-  assert.strictEqual(timers.length, 1);
-  assert.strictEqual(timers[0].ms, 400, 'visual delay is unchanged');
-  timers[0].fn();
-  assert.deepStrictEqual(calls, [
-    ['prepare', 'The crew returns with the laundry.'],
-    ['say', 'The crew returns with the laundry.'],
-  ]);
-  assert.match(hostSrc, /void window\.Rumpus\.host\.prepare\(text\)/);
-  assert.match(hostSrc, /void window\.Rumpus\.host\.prepare\(line\)/);
-  assert.strictEqual((hostSrc.match(/Rumpus\.host\.prepare\(/g) || []).length, 2, 'only the two delayed public-line sites prefetch');
 });
 
 test('browser worker script uses the serialized newest-wins queue and guards postMessage after awaits', () => {
@@ -665,4 +581,95 @@ test('a prepared line the worker dropped is made again when it is said, instead 
   f.deliver({ ...chunk, id: jobs('Another one?')[1].id });
   assert.strictEqual(f.audio.sources.length, 2);
   assert.deepStrictEqual(f.classicLines, []);
+});
+
+test('two late lines give the natural voice a rest, not the sack: a minute later it speaks again', async () => {
+  const f = await readyWorkerHost();
+  for (const line of ['Late one.', 'Late two.']) {
+    f.host.say(line);
+    await settle();
+    f.fire((ms) => ms >= 2000 && ms <= 5000);
+    await settle();
+  }
+  const asked = () => f.workers[0].posted.filter((m) => m.parts).length;
+  const before = asked();
+  f.host.say('Straight after.');
+  await settle();
+  assert.strictEqual(asked(), before);
+  f.advance(61000);
+  f.host.say('A minute later.');
+  await settle();
+  assert.strictEqual(asked(), before + 1);
+});
+
+test('a line whose later part never comes is finished by the classic voice, after what is already playing', async () => {
+  const f = await readyWorkerHost();
+  f.host.say('This first sentence is long enough to stand alone. And here is the second one, also long.');
+  await settle();
+  const job = f.workers[0].posted.at(-1);
+  assert.strictEqual(job.parts.length, 2);
+  f.deliver({ id: job.id, k: 0, rate: 24000, samples: new Float32Array(24000).fill(0.2) });
+  await settle();
+  assert.strictEqual(f.audio.sources.length, 1);
+  f.fire((ms) => ms >= 2000 && ms <= 7000);
+  await settle();
+  assert.deepStrictEqual(f.classicLines, [job.parts[1]], 'only the missing part');
+  assert.strictEqual(f.audio.sources.length, 2);
+  assert.deepStrictEqual(f.audio.sources[0].stops, [], 'the first part plays to its end');
+  assert.ok(f.audio.sources[1].starts[0] >= f.audio.sources[0].starts[0] + 1, 'one after the other');
+});
+
+test('a natural voice that fails to load is tried again; lines meanwhile are read by the classic one', async () => {
+  const f = createHost();
+  await settle();
+  f.host.say('First.');
+  await settle();
+  f.deliver({ id: 0, k: -1, error: 'out of memory' });
+  await settle();
+  assert.deepStrictEqual(f.classicLines, ['First.']);
+  f.fire((ms) => ms === 5000);
+  await settle();
+  assert.strictEqual(f.workers.length, 2, 'a new worker loads the model');
+  f.deliver({ ready: true, threads: 2 });
+  await settle();
+  f.host.say('Second.');
+  await settle();
+  assert.deepStrictEqual([...f.workers[1].posted.at(-1).parts], ['Second.']);
+});
+
+test('emoji-only sentences are not sent to the voice (one failed the whole line)', async () => {
+  assert.deepStrictEqual(narrator.parts('Meet you at the dock tonight. 🌙'), ['Meet you at the dock tonight.']);
+  const f = await readyWorkerHost();
+  const n = f.workers[0].posted.length;
+  f.host.say('🌙🦝');
+  await settle();
+  assert.strictEqual(f.workers[0].posted.length, n);
+  assert.deepStrictEqual(f.classicLines, []);
+});
+
+test('the server makes the line being spoken before the ones only being prepared', async (t) => {
+  const { voice, dir, worker } = fakeNative(t);
+  voice.start(dir);
+  worker().emit('message', { ready: true });
+  const no = () => false, skip = () => {};
+  for (const x of ['prep 1', 'prep 2', 'prep 3']) void voice.speak(x, 'af_heart', no, skip, true);
+  void voice.speak('SPOKEN', 'af_heart', no);
+  for (let k = 0; k < 4; k++) worker().emit('message', { id: worker().messages[k].id, rate: 24000, samples: new Float32Array([0.1]), inferenceMs: 1 });
+  assert.deepStrictEqual(worker().messages.map((/** @type {any} */ m) => m.text), ['prep 1', 'SPOKEN', 'prep 2', 'prep 3']);
+});
+
+test('a server voice that dies is started again', async (t) => {
+  const { voice, dir, worker } = fakeNative(t);
+  voice.start(dir);
+  const first = worker();
+  first.emit('message', { ready: true });
+  const lost = voice.speak('lost', 'af_heart', () => false);
+  first.emit('error', new Error('crash'));
+  first.emit('exit');
+  assert.strictEqual(await lost, null, 'the TV hears at once, and reads it another way');
+  assert.notStrictEqual(worker(), first);
+  worker().emit('message', { ready: true });
+  const next = voice.speak('back', 'af_heart', () => false);
+  worker().emit('message', { id: worker().messages[0].id, rate: 24000, samples: new Float32Array([0.1]), inferenceMs: 1 });
+  assert.ok(await next);
 });

@@ -7,7 +7,8 @@
  *  1. Kokoro-82M, a small natural-sounding model (Apache-2.0) in a background worker
  *     (public/tts-worker.js), English, 4 voices (US/UK × female/male) — when its files are in tts/;
  *  2. the server's /api/tts (espeak-ng in the container; offline, robotic, also French);
- *  3. the browser's speechSynthesis (the GitHub Pages build without the model, or no server voice).
+ *     — on the website the same espeak-ng, in WebAssembly in a worker on this TV (robot-worker.js);
+ *  3. the browser's speechSynthesis, only if that fails too (many TVs have no voice behind it).
  * Kokoro speaks a line part by part (sentences / clauses), so it starts after the first part; a new
  * line cuts the old one off, so it never lags behind the screen. It needs the TV page to be
  * cross-origin isolated (multi-threaded: server.js headers, sw.js on GitHub Pages).
@@ -48,14 +49,33 @@
   /** Stop the browser's voice — only when it's saying something (cancel() on an idle engine still costs). */
   const hush = () => { if (hasSpeech && (speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel(); };
   if (hasSpeech) speechSynthesis.addEventListener('voiceschanged', () => document.dispatchEvent(new CustomEvent('cf:voices'))); // they load late
+  /** The line the browser is reading: kept here, or Chrome may collect it and its events never come. */
+  let uttering = /** @type {SpeechSynthesisUtterance | null} */ (null);
+  /** Say it, and call `failed` once if it errors or hasn't started in 2.5 s (unless a newer line took over).
+   * @param {SpeechSynthesisUtterance} u @param {() => void} failed */
+  function speakUtterance(u, failed) {
+    hush();
+    uttering = u;
+    const mine = seq;
+    const fail = () => {
+      clearTimeout(timer);
+      if (uttering !== u) return;
+      uttering = null;
+      if (mine === seq && enabled) { hush(); failed(); }
+    };
+    const timer = setTimeout(fail, 2500);
+    u.onstart = () => clearTimeout(timer);
+    u.onend = () => { clearTimeout(timer); if (uttering === u) uttering = null; };
+    u.onerror = fail;
+    speechSynthesis.speak(u);
+  }
   /** Speak with one of the browser's own voices. @param {string} t @returns {boolean} false if it's gone */
   function speakSystem(t) {
     const v = hasSpeech ? speechSynthesis.getVoices().find((x) => 'sys:' + x.voiceURI === voiceId) : null;
     if (!v) return false;
-    hush();
     const u = new SpeechSynthesisUtterance(t);
     u.voice = v; u.lang = v.lang; u.rate = 1.05;
-    speechSynthesis.speak(u);
+    speakUtterance(u, () => { void classic(t, false); });
     return true;
   }
 
@@ -96,19 +116,34 @@
     waiting = null;
     if (w && enabled) void classic(w.t, false);
   }
+  let retryMs = 5000;
+  /** @type {string | null} */
+  let lastDtype = null;
+  /** The model didn't load, or its worker died: the classic voice speaks, and the model is tried again later. */
+  function workerFailed() {
+    if (worker) worker.terminate();
+    worker = null; engine = 'none'; info.engine = 'none'; speakWaiting();
+    for (const { job } of [...workerJobs.values()]) finishJob(job, false);
+    failPrepare();
+    setTimeout(() => { if (engine === 'none') startWorker(lastDtype); }, retryMs);
+    retryMs = Math.min(120000, retryMs * 2);
+  }
   /** The model in a worker on this TV (GitHub Pages, or a server without the native runtime). @param {string | null} dtype */
   function startWorker(dtype) {
     if (worker || engine === 'worker') return;
+    lastDtype = dtype;
     engine = 'loading'; info.engine = 'loading';
     try {
       worker = new Worker(base + 'tts-worker.js', { type: 'module' });
       worker.onmessage = (e) => {
         const d = e.data || {};
         if (d.ready) {
+          retryMs = 5000;
           info.threads = d.threads || 1;
           if (info.threads < 2) console.info('[narrator] natural voice on 1 thread (page not cross-origin isolated): it may lag');
           return ready('worker');
         }
+        if (d.id === 0 && (d.error || d.dropped)) { workerFailed(); return; } // the model didn't load
         const routed = workerJobs.get(d.id);
         if (!routed) return; // an old line: dropped
         if (d.dropped) { redoJob(routed.job); return; }
@@ -125,11 +160,7 @@
           responseMs: 0, decodeMs: performance.now() - decodeAt,
         });
       };
-      worker.onerror = () => {
-        worker = null; engine = 'none'; info.engine = 'none'; speakWaiting();
-        for (const { job } of workerJobs.values()) finishJob(job, false);
-        failPrepare();
-      };
+      worker.onerror = workerFailed;
       worker.postMessage({ id: 0, text: '', dtype }); // load the model now, while the room fills up
     } catch (e) { worker = null; engine = 'none'; info.engine = 'none'; speakWaiting(); failPrepare(); }
   }
@@ -146,7 +177,10 @@
       }
       if (route === 'worker') return startWorker(v && typeof v.dtype === 'string' ? v.dtype : null);
       engine = 'none'; info.engine = 'none'; speakWaiting(); failPrepare();
-    }).catch(() => { engine = 'none'; info.engine = 'none'; speakWaiting(); failPrepare(); });
+    }).catch(() => {
+      engine = 'none'; info.engine = 'none'; speakWaiting(); failPrepare();
+      setTimeout(checkVoice, 5000); // one missed request used to mean no natural voice until a reload
+    });
   }
   checkVoice();
 
@@ -163,10 +197,17 @@
       } catch (e) { return null; }
     }
     const c = /** @type {AudioContext} */ (actx);
-    try { if (c.state !== 'running') await c.resume(); } catch (e) { return null; }
+    // A context that can't start (sound output gone, 'interrupted') leaves resume() pending for ever, and the
+    // line with it. Before PRESS START that wait is right: the line is read when the TV is unlocked.
+    try {
+      if (c.state !== 'running') {
+        const unlocked = !window.Rumpus.music || window.Rumpus.music.isEnabled();
+        await (unlocked ? Promise.race([c.resume(), new Promise((r) => { setTimeout(r, RESUME_MS); })]) : c.resume());
+      }
+    } catch (e) { return null; }
     return c.state === 'running' ? c : null;
   }
-  /** @typedef {{ schedule: (buf: AudioBuffer, opts?: { last?: boolean }) => number, stop: () => void, startLine: () => void }} NarratorPlayer */
+  /** @typedef {{ schedule: (buf: AudioBuffer, opts?: { last?: boolean }) => number, stop: () => void, startLine: () => void, left: () => number }} NarratorPlayer */
   /** @type {NarratorPlayer | null} */
   let player = null;
   /** Recently made parts by voice + text: repeated lines start from memory and hits refresh recency. */
@@ -188,6 +229,12 @@
   /** How long a line waits for a voice that is still loading (the model can take minutes to download). */
   const LOADING_MS = 2500;
   const LATE_LIMIT = 2;
+  /** After that many, the natural voice gets another try this much later (a busy minute is not a slow TV). */
+  const LATE_RETRY_MS = 60000;
+  let lateAt = 0;
+  const tooSlow = () => lateLines >= LATE_LIMIT && Date.now() - lateAt < LATE_RETRY_MS;
+  /** How long a suspended sound output may take to come back. */
+  const RESUME_MS = 1500;
 
   /** @type {AbortController | null} */
   let classicAbort = null;
@@ -221,6 +268,7 @@
     if (player) return player;
     const created = R.narratorAudio.createPlayer(ctx, voiceBus(ctx), (/** @type {number} */ seconds) => {
       talkUntil = Math.max(talkUntil, Date.now() + seconds * 1000);
+      if (R.music && R.music.duck) R.music.duck(seconds * 1000, 0.45); // as long as he really talks
       wake();
     });
     player = created;
@@ -232,14 +280,14 @@
     if (voiceId === 'classic' || voiceId.startsWith('sys:')) return '';
     if (engine === 'loading') return 'natural voice loading…';
     if (engine === 'none') return 'no natural voice here — using the robot voice';
-    if (lateLines >= LATE_LIMIT) return 'this device is too slow for the natural voice — using the robot voice';
+    if (tooSlow()) return 'this device is too slow for the natural voice — using the robot voice';
     return 'natural voice ready';
   }
   let lastStatus = '';
   setInterval(() => { const s = status(); if (s !== lastStatus) { lastStatus = s; document.dispatchEvent(new CustomEvent('cf:voice', { detail: s })); } }, 500);
 
   /** Can the natural voice speak right now? (While it loads, lines wait for it.) */
-  const naturalOn = () => voiceId !== 'classic' && !voiceId.startsWith('sys:') && engine !== 'none' && lateLines < LATE_LIMIT;
+  const naturalOn = () => voiceId !== 'classic' && !voiceId.startsWith('sys:') && engine !== 'none' && !tooSlow();
 
   /** Finish a shared synthesis job exactly once. @param {EnsureJob} job @param {boolean} ok */
   function finishJob(job, ok) {
@@ -336,7 +384,7 @@
       const ac = new AbortController();
       aborts.push(() => ac.abort());
       const requestedAt = performance.now();
-      void fetch(`${base}api/voice/say?v=${encodeURIComponent(voice)}&t=${encodeURIComponent(list[part])}`, { signal: ac.signal })
+      void fetch(`${base}api/voice/say?v=${encodeURIComponent(voice)}&t=${encodeURIComponent(list[part])}${background ? '&bg=1' : ''}`, { signal: ac.signal })
         .then(async (r) => {
           if (!r.ok) throw new Error('voice ' + r.status);
           const queueMs = Number(r.headers.get('x-voice-queue-ms')) || 0;
@@ -394,7 +442,7 @@
     const t = speakable(text);
     const trace = R.narratorAudio.createTrace();
     traces.prepare = trace;
-    if (!t || !enabled || !VOICES.slice(0, -1).some((v) => v[0] === voice) || (R.i18n && R.i18n.lang() === 'fr') || engine === 'none' || lateLines >= LATE_LIMIT) return Promise.resolve(false);
+    if (!t || !enabled || !VOICES.slice(0, -1).some((v) => v[0] === voice) || (R.i18n && R.i18n.lang() === 'fr') || engine === 'none' || tooSlow()) return Promise.resolve(false);
     const key = voice + '|' + t;
     const already = prepareWaiting.get(key);
     if (already) return already.promise;
@@ -407,7 +455,7 @@
   }
 
   /** Speak with Kokoro, part by part. Falls back to the classic voice only if it fails.
-   * @param {string} t @param {{ patience?: number, done?: (ok: boolean) => void, trace?: VoiceTrace }} [opt] */
+   * @param {string} t @param {{ patience?: number, last?: boolean, done?: (ok: boolean) => void, trace?: VoiceTrace }} [opt] */
   async function speakNatural(t, opt = {}) {
     stopNatural();
     const done = opt.done || (() => {});
@@ -432,14 +480,24 @@
     let started = false;
     /** Parts that arrived early, waiting for the ones before them. @type {Map<number, AudioBuffer>} */
     const early = new Map();
-    const late = setTimeout(() => {
+    let late = setTimeout(() => {
       if (started || id !== seq) return;
       lateLines++;
-      if (lateLines >= LATE_LIMIT) console.warn('[narrator] this TV is too slow for the natural voice — using the classic one');
+      lateAt = Date.now();
+      if (lateLines >= LATE_LIMIT) console.warn('[narrator] this TV is too slow for the natural voice — using the classic one for a while');
       stopNatural();
       done(false);
-      void classic(t, false);
+      void classic(t, false, false, opt.last);
     }, opt.patience || firstPartMs(list[0] || ''));
+    /** A part after the first failed or never came: the classic voice reads the rest, after what is already booked. */
+    const finishClassic = () => {
+      clearTimeout(late);
+      if (id !== seq || got >= list.length) return;
+      const current = activeSpeech;
+      activeSpeech = null;
+      if (current) cancelListener(current.job, current.listener);
+      void classic(list.slice(got).join(' '), false, true, opt.last);
+    };
     const play = (/** @type {number} */ k, /** @type {AudioBuffer} */ buf, /** @type {VoiceMeta} */ meta) => {
       trace.chunk(k, { ...meta, durationMs: buf.duration * 1000 });
       early.set(k, buf);
@@ -462,11 +520,13 @@
           done(true); // audio() awaited the running context; this is not a suspended-context false positive
         }
         got++;
+        clearTimeout(late);
+        if (got < list.length) late = setTimeout(finishClassic, playback(ctx).left() * 1000 + firstPartMs(list[got]));
       }
     };
     const listener = /** @type {JobListener} */ ({
       part: play,
-      fail: () => { clearTimeout(late); if (id === seq) { stopNatural(); done(false); void classic(t, false); } },
+      fail: () => { clearTimeout(late); if (id === seq && started) finishClassic(); else if (id === seq) { stopNatural(); done(false); void classic(t, false, false, opt.last); } },
     });
     const job = ensureLine(t, voiceId, ctx, false, listener);
     activeSpeech = { job, listener };
@@ -475,45 +535,102 @@
   /** The browser's own voice closest to the chosen narrator (accent, then female/male by name —
    * browsers don't say which is which). Only used when the natural voice can't run. @param {boolean} fr */
   function browserVoice(fr) {
-    const all = speechSynthesis.getVoices();
+    // (An online voice fails at the cottage: only when there's no other.)
+    const every = speechSynthesis.getVoices(), local = every.filter((v) => v.localService);
+    const all = local.length ? local : every;
     const lang = fr ? 'fr' : voiceId[0] === 'b' ? 'en-GB' : 'en-US';
     const female = voiceId[1] !== 'm';
     const FEMALE = /female|samantha|victoria|karen|moira|tessa|fiona|zira|hazel|susan|aria|jenny|libby|sonia|emma|amelie|denise|woman/i;
     const MALE = /\bmale|daniel|alex|fred|george|david|mark|ryan|guy|thomas|oliver|arthur|henri|\bman\b/i;
     const score = (/** @type {SpeechSynthesisVoice} */ v) => (v.lang.replace('_', '-').startsWith(lang) ? 4 : v.lang.startsWith(lang.slice(0, 2)) ? 2 : 0)
-      + ((female ? FEMALE : MALE).test(v.name) ? 1.5 : (female ? MALE : FEMALE).test(v.name) ? -1 : 0) + (v.localService ? 0.2 : 0);
+      + ((female ? FEMALE : MALE).test(v.name) ? 1.5 : (female ? MALE : FEMALE).test(v.name) ? -1 : 0);
     return all.toSorted((a, b) => score(b) - score(a))[0] || null;
   }
 
-  /** espeak-ng through the shared voice bus (Docker), or the browser's own voice as a last resort.
-   * @param {string} t @param {boolean} fr */
-  async function classic(t, fr) {
-    if (C && 'speechSynthesis' in window) {
-      hush();
-      const u = new SpeechSynthesisUtterance(t);
-      u.lang = fr ? 'fr-FR' : voiceId[0] === 'b' ? 'en-GB' : 'en-US';
-      const v = browserVoice(fr);
-      if (v) u.voice = v;
-      speechSynthesis.speak(u);
+  // ---- The website's classic voice: espeak-ng in a worker (robot-worker.js). The browser's own voice is
+  // only the last resort: many TVs and Chrome on Linux have none, and then speak() just errors in silence.
+  /** @type {Worker | null} */
+  let robot = null;
+  let robotSeq = 0;
+  /** @type {Map<number, { ok: (d: any) => void, no: (e: Error) => void }>} */
+  const robotJobs = new Map();
+  /** How long a robot line may take (its first one loads ~2 MB) before the browser's voice is tried. */
+  const ROBOT_MS = 6000;
+  /** @param {string} text '' = only load it @param {string} voice @returns {Promise<any>} */
+  function askRobot(text, voice) {
+    return new Promise((ok, no) => {
+      const id = ++robotSeq;
+      const timer = setTimeout(() => { robotJobs.delete(id); no(new Error('robot voice: too slow')); }, text ? ROBOT_MS : 60000);
+      const end = (/** @type {() => void} */ f) => { clearTimeout(timer); robotJobs.delete(id); f(); };
+      robotJobs.set(id, { ok: (d) => end(() => ok(d)), no: (e) => end(() => no(e)) });
+      if (!robot) {
+        const w = robot = new Worker(base + 'robot-worker.js', { type: 'module' });
+        w.onmessage = (e) => {
+          const job = robotJobs.get(e.data.id);
+          if (job) { if (e.data.error) job.no(new Error(e.data.error)); else job.ok(e.data); }
+        };
+        w.onerror = () => { w.terminate(); if (robot === w) robot = null; for (const job of [...robotJobs.values()]) job.no(new Error('robot voice: worker failed')); };
+      }
+      robot.postMessage({ id, text, voice });
+    });
+  }
+  if (C) askRobot('', '').catch((e) => console.warn('[narrator]', e)); // ready before the first line
+
+  /** One classic line as sound: made on this TV (website) or by the server (Docker).
+   * @param {AudioContext} ctx @param {string} t @param {boolean} fr @param {AbortSignal} signal @returns {Promise<AudioBuffer>} */
+  async function classicBuffer(ctx, t, fr, signal) {
+    if (C) {
+      const d = await askRobot(t.replace(/\p{Extended_Pictographic}|\u200d|\ufe0f/gu, ' '), fr ? 'fr-fr+m3' : (voiceId[0] === 'b' ? 'en-gb' : 'en-us') + (/^[ab]f_/.test(voiceId) ? '+f2' : '+m3'));
+      const buf = ctx.createBuffer(1, d.samples.length, d.rate);
+      buf.copyToChannel(d.samples, 0);
+      return buf;
+    }
+    const get = () => fetch('/api/tts?text=' + encodeURIComponent(t) + (fr ? '&lang=fr' : ''), { signal });
+    let r = await get();
+    for (let k = 0; r.status === 503 && k < 4; k++) { // busy with other lines
+      await new Promise((ok) => { setTimeout(ok, 400); });
+      if (signal.aborted) break;
+      r = await get();
+    }
+    if (!r.ok) throw new Error('classic voice ' + r.status);
+    return ctx.decodeAudioData(await r.arrayBuffer());
+  }
+
+  /** Nothing else could read it: wait as long as it takes for the natural voice (late beats never). @param {string} t @param {boolean} fr @param {boolean} last */
+  function naturalAnyway(t, fr, last) {
+    if (last || fr || voiceId === 'classic' || voiceId.startsWith('sys:') || (engine !== 'worker' && engine !== 'server')) {
+      console.warn('[narrator] this line had no voice at all:', t);
       return;
     }
+    void speakNatural(t, { patience: 60000, last: true });
+  }
+
+  /** The browser's own voice, when the classic one failed. @param {string} t @param {boolean} fr @param {boolean} last */
+  function browserSpeak(t, fr, last) {
+    if (!hasSpeech || !speechSynthesis.getVoices().length) { naturalAnyway(t, fr, last); return; }
+    const u = new SpeechSynthesisUtterance(t);
+    u.lang = fr ? 'fr-FR' : voiceId[0] === 'b' ? 'en-GB' : 'en-US';
+    const v = browserVoice(fr);
+    if (v) u.voice = v;
+    speakUtterance(u, () => naturalAnyway(t, fr, last));
+  }
+
+  /** espeak-ng through the shared voice bus, or the browser's own voice as a last resort.
+   * @param {string} t @param {boolean} fr @param {boolean} [append] go on after the parts already booked
+   * @param {boolean} [last] the natural voice has already had its second chance */
+  async function classic(t, fr, append = false, last = false) {
     const id = ++seq;
     const ctx = await audio();
     if (id !== seq) return;
-    const browserFallback = () => {
-      if ('speechSynthesis' in window) { hush(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); }
-    };
-    if (!ctx) { browserFallback(); return; }
-    playback(ctx).startLine();
+    if (!ctx) { browserSpeak(t, fr, last); return; }
+    if (!append) playback(ctx).startLine();
     const ac = new AbortController();
     classicAbort = ac;
     try {
-      const r = await fetch('/api/tts?text=' + encodeURIComponent(t) + (fr ? '&lang=fr' : ''), { signal: ac.signal });
-      if (!r.ok) throw new Error('classic voice ' + r.status);
-      const buf = await ctx.decodeAudioData(await r.arrayBuffer());
+      const buf = await classicBuffer(ctx, t, fr, ac.signal);
       if (id === seq) playback(ctx).schedule(buf, { last: true });
     } catch (e) {
-      if (id === seq && !(e instanceof DOMException && e.name === 'AbortError')) browserFallback();
+      if (id === seq && !(e instanceof DOMException && e.name === 'AbortError')) browserSpeak(t, fr, last);
     } finally {
       if (classicAbort === ac) classicAbort = null;
     }
@@ -549,24 +666,25 @@
   }
 
   /** Spoken version of on-screen text: blanks read as "blank". @param {string} text */
-  const speakable = (text) => text.replace(/_{2,}/g, ' blank ').replace(/\s+/g, ' ').trim().slice(0, 240);
+  const speakable = (text) => text.replace(/_{2,}/g, ' blank ').replace(/\s+/g, ' ').trim().slice(0, 1000);
 
   /** @param {string} text */
   function say(text) {
     const t = speakable(text);
     if (!t) return;
-    bubble.textContent = t;
+    bubble.textContent = t.length > 140 ? t.slice(0, 139).replace(/\s+\S*$/, '') + '…' : t; // the voice says it all
     bubble.hidden = false;
-    const ms = Math.min(9000, 1500 + t.length * 60);
+    const ms = Math.min(9000, 1500 + t.length * 60); // the bubble makes room again; the voice may go on
     bubbleUntil = Date.now() + ms;
-    talkUntil = Date.now() + Math.min(ms, 600 + t.length * 55);
+    talkUntil = Date.now() + 600 + t.length * 55;
     wake();
     if (!enabled) return;
     hush();
     stopNatural();
     waiting = null;
+    if (!/[\p{L}\p{N}]/u.test(t)) return; // only symbols: nothing to read
     const fr = !!(R.i18n && R.i18n.lang() === 'fr');
-    if (R.music && R.music.duck) R.music.duck(Math.min(8000, 800 + t.length * 70), 0.45);
+    if (R.music && R.music.duck) R.music.duck(Math.min(5000, 800 + t.length * 70), 0.45); // until he starts; then for as long as he talks
     // Kokoro speaks English only; French rooms, the "Classic robot" choice and TVs without the
     // model (or too slow for it) use the classic voice.
     if (!fr && voiceId.startsWith('sys:') && speakSystem(t)) return;
@@ -578,6 +696,11 @@
 
   R.host = {
     say, cheer, prepare,
+    /** Not another word (the game was ended). */
+    stop() { hush(); stopNatural(); waiting = null; bubbleUntil = Math.min(bubbleUntil, Date.now()); talkUntil = 0; },
+    /** Is a line being made or read right now? */
+    speaking: () => !!((activeSpeech && activeSpeech.job.remaining > 0) || waiting || classicAbort || (player && player.left() > 0)
+      || (hasSpeech && (speechSynthesis.speaking || speechSynthesis.pending))),
     isEnabled: () => enabled,
     /** @param {boolean} on */
     setEnabled(on) { enabled = on; R.store('rumpus.narrator', on); if (!on) { hush(); stopNatural(); waiting = null; } },

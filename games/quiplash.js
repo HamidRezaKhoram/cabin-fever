@@ -51,9 +51,25 @@ class QuiplashGame extends BaseGame {
     this.bets = new Map();
     /** @type {{ prompt: string, sides: Side[], winner: number } | null} */
     this.result = null;
+    /** How often prompts were dealt: part of each prompt's `slot`, so no two deals share one. */
+    this.deals = 0;
+    /** @type {Map<string, string>} names as dealt in: an author who leaves stays named on their answer */
+    this.names = new Map();
   }
 
   start() { this.nextRound(); }
+
+  /** @param {string} id */
+  nick(id) {
+    const p = this.room.players.get(id);
+    return p ? p.nickname : this.names.get(id) || '(left)';
+  }
+
+  /** The matchups that get shown (one that neither author answered is skipped). */
+  shown() { return this.matchups.filter((m) => m.answers.some((a) => a != null)); }
+
+  /** What the phone sends back to say which prompt it answers. @param {number} mi */
+  slotOf(mi) { return (this.deals - 1) * 100 + mi; }
 
   get skippablePhases() { return ['answering']; }
 
@@ -61,7 +77,8 @@ class QuiplashGame extends BaseGame {
   mult() {
     if (this.round < 2 && this.totalRounds > 1) return 1;
     if (this.totalRounds < 2) return 1;
-    const last = this.round === this.totalRounds && this.matchups && this.matchIndex === this.matchups.length - 1;
+    const now = this.matchups && this.matchups[this.matchIndex];
+    const last = !!now && this.round === this.totalRounds && this.shown().pop() === now;
     return last ? 3 : 2;
   }
 
@@ -82,6 +99,8 @@ class QuiplashGame extends BaseGame {
       while (red.length || blue.length) { const r = red.shift(), b = blue.shift(); if (r) ids.push(r); if (b) ids.push(b); }
     }
     const n = ids.length;
+    this.deals += 1;
+    for (const id of ids) this.names.set(id, this.nick(id));
     const drawn = library.draw('punchline', n, { spicy: this.spicy(), lang: this.room.settings.lang });
     // Prompt k is answered by players k and k+1 (mod n): everyone gets 2 prompts.
     this.matchups = ids.map((id, k) => ({
@@ -108,7 +127,8 @@ class QuiplashGame extends BaseGame {
   canBet(id) {
     const p = this.room.players.get(id);
     const score = p ? p.score : 0;
-    const voters = this.room.players.size - 2;
+    // (Counted, not "players − 2": an author who left isn't one of the players any more.)
+    const voters = this.matchups[this.matchIndex] ? this.voters().length : this.room.players.size - 2;
     return { win: score >= SIDE_BETS.win.lose * this.mult(), landslide: voters >= 2 && score >= SIDE_BETS.landslide.lose * this.mult() };
   }
 
@@ -120,15 +140,15 @@ class QuiplashGame extends BaseGame {
       // The phone says which prompt it answers (`slot`, the matchup it was shown): a double tap or a
       // late resend of prompt 1 must not fill prompt 2 with the same text.
       const slot = payload.slot;
-      const asked = slot === undefined ? left[0] : left.find((x) => x.mi === slot);
+      const asked = slot === undefined ? left[0] : left.find((x) => this.slotOf(x.mi) === slot);
       if (!asked) {
         // Already answered that one (a resend): it is in, nothing to change. Anything else is turned down.
-        const mine = (this.todo.get(id) || []).some((x) => x.mi === slot);
+        const mine = (this.todo.get(id) || []).some((x) => this.slotOf(x.mi) === slot);
         return slot !== undefined && mine;
       }
       if (!text) return false;
       this.matchups[asked.mi].answers[asked.side] = text;
-      if (this.playerIds().every((p) => this.remaining(p).length === 0)) this.startVoting();
+      if (this.waitingIds().every((p) => this.remaining(p).length === 0)) this.startVoting();
       else this.push();
       return true;
     } else if (this.phase === 'voting' && payload.bet !== undefined) {
@@ -144,11 +164,14 @@ class QuiplashGame extends BaseGame {
       const c = payload.choice;
       if (m.authors.includes(id) || this.votes.has(id) || (c !== 0 && c !== 1)) return;
       this.votes.set(id, c);
-      if (this.voters().every((v) => this.votes.has(v))) this.finishMatchup();
+      if (this.votesIn()) this.finishMatchup();
       else this.push();
     }
     return undefined;
   }
+
+  /** Everyone who can vote has, leaving out phones that have been away for a while. */
+  votesIn() { const here = this.waitingIds(); return this.voters().every((v) => this.votes.has(v) || !here.includes(v)); }
 
   voters() {
     const m = this.matchups[this.matchIndex];
@@ -234,9 +257,9 @@ class QuiplashGame extends BaseGame {
   }
 
   onPlayerLeft() {
-    if (this.phase === 'answering' && this.room.players.size && this.playerIds().every((p) => this.remaining(p).length === 0)) {
+    if (this.phase === 'answering' && this.room.players.size && this.waitingIds().every((p) => this.remaining(p).length === 0)) {
       this.startVoting();
-    } else if (this.phase === 'voting' && this.voters().every((v) => this.votes.has(v))) {
+    } else if (this.phase === 'voting' && this.votesIn()) {
       this.finishMatchup();
     }
   }
@@ -245,14 +268,16 @@ class QuiplashGame extends BaseGame {
 
   hostView() {
     if (this.phase === 'answering') {
-      const need = this.matchups.length * 2;
       const done = this.matchups.reduce((n, m) => n + m.answers.filter((a) => a != null).length, 0);
+      // What a player who left never wrote isn't waited for.
+      const need = done + this.playerIds().reduce((n, id) => n + this.remaining(id).length, 0);
       return { submittedCount: done, totalAnswers: need, totalPlayers: this.room.players.size, matchCount: this.matchups.length };
     }
     const m = this.matchups[this.matchIndex];
-    const common = { prompt: m.prompt, matchIndex: this.matchIndex, matchCount: this.matchups.length };
+    const shown = this.shown();
+    const common = { prompt: m.prompt, matchIndex: shown.indexOf(m), matchCount: shown.length };
     if (this.phase === 'voting') {
-      return { ...common, answers: m.answers.map((text) => ({ text })), votedCount: this.votes.size, voterCount: this.voters().length };
+      return { ...common, answers: m.answers.map((text) => ({ text })), votedCount: this.votes.size, voterCount: new Set([...this.voters(), ...this.votes.keys()]).size };
     }
     return { ...common, result: this.result };
   }
@@ -263,7 +288,7 @@ class QuiplashGame extends BaseGame {
       const left = this.remaining(id);
       const next = left[0];
       return {
-        gameState: { prompt: next ? this.matchups[next.mi].prompt : null, slot: next ? next.mi : null, promptNumber: 3 - left.length, promptTotal: 2 },
+        gameState: { prompt: next ? this.matchups[next.mi].prompt : null, slot: next ? this.slotOf(next.mi) : null, promptNumber: 3 - left.length, promptTotal: 2 },
         you: { submitted: !next },
       };
     }
