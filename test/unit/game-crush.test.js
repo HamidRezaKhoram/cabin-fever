@@ -137,3 +137,71 @@ test('phone: ending the game and starting it again forgets who the last note was
   assert.match(reg.crush.player(first), /crush-to-line/, 'writing to Ben');
   assert.match(reg.crush.player(state(['three', 'four'])), /Tap who gets a note/, 'a new game starts at the list of people');
 });
+
+/** The real phone screen on a fake page. click() goes through the listeners in the browser's order (capture first). */
+function screen(/** @type {any} */ state) {
+  /** @type {Record<string, any>} */ const reg = {};
+  const src = fs.readFileSync(path.join(__dirname, '../../public/games.js'), 'utf8');
+  const start = src.indexOf('  /** Cottage Crush phone: who the next note goes to'), end = src.indexOf('Loon Call (rhythm)');
+  const clock = { now: 10000 };
+  vm.runInNewContext(src.slice(start, src.lastIndexOf('\n', end)), {
+    register: (/** @type {string} */ id, /** @type {any} */ r) => { reg[id] = r; }, Date: { now: () => clock.now },
+    esc: String, av: () => '', T: '', count: () => '', waitingRow: () => '', sendBtn: () => '',
+    window: { Rumpus: { hit: (/** @type {any} */ t, /** @type {string} */ sel) => (sel.split(', ').includes(t.is) ? t : null), haptic() {} } },
+  });
+  /** @type {{ type: string, f: any, capture: boolean }[]} */ const on = [];
+  /** @type {any[]} */ const sent = [];
+  const html = () => String(reg.crush.player(state));
+  html();
+  reg.crush.bind({ addEventListener: (/** @type {string} */ type, /** @type {any} */ f, capture = false) => { on.push({ type, f, capture }); }, removeEventListener() {} },
+    { state, rerender: html, onCleanup() {}, formSent() {}, send: (/** @type {any} */ p, /** @type {any} */ reply) => sent.push({ ...p, reply }) });
+  /** @returns {boolean} whether it got past the capture listeners (to play.js, for a data-send button) */
+  const click = (/** @type {any} */ target) => {
+    let stopped = false;
+    const e = { target: { classList: { add() {}, remove() {} }, ...target }, stopPropagation() { stopped = true; } };
+    for (const capture of [true, false]) if (!stopped) for (const l of on) if (l.type === 'click' && l.capture === capture) l.f(e);
+    return !stopped;
+  };
+  const submit = (/** @type {string} */ cls, /** @type {string} */ value) => {
+    const input = { value };
+    let shaken = false;
+    const form = { dataset: { reply: '1' }, matches: (/** @type {string} */ s) => s === cls, querySelector: (/** @type {string} */ s) => (s === 'input' ? input : null), reportValidity() { shaken = !input.value; } };
+    for (const l of on) if (l.type === 'submit') l.f({ target: form, preventDefault() {} });
+    return shaken;
+  };
+  return { html, click, submit, sent, clock };
+}
+const MINGLE = { phase: 'cr-mingle', gameState: { evening: 1, targets: [{ id: 'b', nickname: 'Ben' }] }, you: { notesLeft: 3, notesMax: 3, cards: ['one'], inbox: [], outbox: [] } };
+const REPLY = () => ({ phase: 'cr-reply', gameState: { evening: 1, targets: [] }, you: { cards: [], replyEmoji: ['😍'], replyCards: ['ok'], replyMax: 60, outbox: [], inbox: [{ id: 1, from: 'Ben', text: 'hi', reply: null }, { id: 2, from: 'Cat', text: 'yo', reply: null }] } });
+const BEN = { is: '[data-cr-to]', dataset: { crTo: 'b' } }, LINE = { is: '.crush-card', dataset: { text: 'one' } }, EMOJI = { is: '.crush-emo', dataset: {} };
+
+test('phone: a double tap on a person doesn\'t send them the line that comes up under the finger', () => {
+  const p = screen(MINGLE);
+  p.click(BEN);
+  p.clock.now += 180; p.click(LINE);
+  assert.deepStrictEqual(p.sent, []);
+  p.click({ is: '[data-cr-to=""]', dataset: { crTo: '' } });
+  assert.match(p.html(), /crush-to-line/, 'nor does it hit "← change" and close the page it just opened');
+  p.clock.now += 400; p.click(LINE);
+  assert.strictEqual(p.sent.length, 1, 'a line tapped on purpose goes');
+});
+
+test('phone: a double tap on one emoji answers one note, not the next one too', () => {
+  const state = REPLY(), p = screen(state);
+  p.clock.now += 2000;
+  assert.strictEqual(p.click(EMOJI), true);
+  state.you.inbox[0].reply = /** @type {any} */ ('😍'); p.html(); // the TV took it: Cat's note is up
+  p.clock.now += 180;
+  assert.strictEqual(p.click(EMOJI), false, 'the second half of the double tap');
+  p.html(); // (an unrelated redraw doesn't start the wait again)
+  p.clock.now += 200;
+  assert.strictEqual(p.click(EMOJI), true);
+});
+
+test('phone: a note or reply of only spaces is shaken back, not ignored', () => {
+  const p = screen(MINGLE);
+  p.click(BEN);
+  assert.strictEqual(p.submit('.crush-form', '   '), true);
+  assert.strictEqual(screen(REPLY()).submit('.crush-reply-form', '  '), true);
+  assert.deepStrictEqual(p.sent, []);
+});

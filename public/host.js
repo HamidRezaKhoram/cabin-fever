@@ -29,7 +29,7 @@ function gameList() { return availableGames; }
 /** After a game: the scores are showing (false) or the game menu (true). */
 let pickNext = false;
 // The browser build asks before reloading for an update (web/offline.js): not while people are in the room.
-/** @type {any} */ (window).cfBusy = () => !!(state && state.players && state.players.length);
+/** @type {any} */ (window).cfBusy = () => !!((state && state.players && state.players.length) || document.querySelector('.lan-help')); // (a reload closed the 📶 box under the button)
 /** @type {string | null} */
 let roomCode = null;
 /** Games with French content (others use English question banks). */
@@ -1443,6 +1443,13 @@ function shrinkToStage() {
     }
     z = lo;
     phaseView.style.setProperty('--shrink', z.toFixed(3));
+  }
+  // One pixel too many can be plain rounding, or real (the screen could scroll by it): a hair smaller settles it.
+  if (stage.scrollHeight - stage.clientHeight === 1) {
+    phaseView.style.setProperty('--shrink', (z - 0.01).toFixed(3));
+    if (stage.scrollHeight - stage.clientHeight <= 0) z -= 0.01;
+    else if (z < 1) phaseView.style.setProperty('--shrink', z.toFixed(3));
+    else phaseView.style.removeProperty('--shrink');
   }
   phaseView.classList.toggle('shrunk', z < 1);
 }

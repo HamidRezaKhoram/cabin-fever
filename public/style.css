@@ -353,6 +353,7 @@ body.play { min-height: 100vh; padding-bottom: 78px; }
 body.play { padding-bottom: calc(var(--react-h, 130px) + 28px); }
 .react-bar { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
 body.play.typing .react-bar { visibility: hidden; } /* typing: it would ride up over the Send button (play.js); visibility keeps the measured height */
+body.play:has(#pad) .react-bar { visibility: hidden; } /* phone only: drawing — it covered the colours and brushes (own rule: an unknown :has() drops the whole rule) */
 
 /* ---------- v3: game-feel extras ---------- */
 .now-playing { position: fixed; left: 16px; bottom: 16px; z-index: 48; pointer-events: none; background: rgba(36,31,61,0.95); color: var(--accent2); padding: 8px 14px; font-size: 22px;
@@ -839,7 +840,14 @@ body.host.in-game #stage { overflow: hidden; }
 .herd-cards { font-size: max(28px, 4vh); display: flex; flex-wrap: wrap; justify-content: center; gap: 1.2vh 1.6vh; }
 .herd-card { font-size: 1em; max-width: 100%; padding: 0.8vh 2vh; background: var(--panel2, #2a2440); box-shadow: 0 0 0 4px var(--edge, #000); animation: pop-in 0.4s steps(12) both; }
 .herd-pick .herd-opt.on { background: var(--accent, #f2c14e); color: #1a1423; }
-.herd-pick .herd-opt.on::before { content: '🐑 '; }
+.herd-pick .herd-opt { position: relative; }
+.herd-pick .herd-opt.on::before { content: '🐑'; position: absolute; top: 2px; left: 4px; font-size: 20px; line-height: 1; } /* (in the corner: in the line it wrapped the word, and the list jumped under the finger) */
+/* Many answers: two columns, and Lock in stays on the screen above the emoji bar. It was under the fold on
+   small phones: people tapped the words, never saw it, and the clock threw their call away. */
+.herd-pick.many { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+#game-view .herd-lock { position: sticky; line-height: 1.3; bottom: calc(var(--react-h, 130px) + 8px); z-index: 5; width: 100%; min-height: 56px; margin-top: 18px; background: var(--accent2); color: #14121f; }
+#game-view .herd-lock.none { background: var(--panel2); color: var(--ink); }
+#game-view .herd-lock:disabled:not(.sent) { opacity: 1; background: #2b2740; color: #b9b3d6; } /* solid: answers scroll under it */
 .answers li.herd { outline: 4px solid var(--accent, #f2c14e); }
 /* Browser build: saving the game for offline play (web/offline.js) */
 .cf-offline { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(10, 8, 20, 0.92); color: #fff; }
@@ -1435,6 +1443,8 @@ body.host .dd-note { font-size: calc(max(28px, 2.6vh) / var(--unzoom75, 1)); }
 .dd-after { animation: pop-in 0.4s steps(12) both; }
 .dd-mine { margin: 8px 0; }
 .dd-vote { margin: 12px 0; }
+.dd-vote .said, .dd-vote .hint { margin: 0 0 4px; }
+.dd-vote .vote-btn[aria-pressed="true"] { background: var(--accent); color: var(--edge); }
 
 /* ---------- Loon Call note highway: notes come towards the hit line (phone: falling; TV: sliding in) ---------- */
 .lc-hwy { display: block; width: min(44vw, 200px); height: 32vh; margin: 8px auto; image-rendering: pixelated; box-shadow: 0 0 0 4px var(--edge); touch-action: none; }

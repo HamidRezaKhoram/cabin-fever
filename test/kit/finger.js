@@ -9,7 +9,10 @@ const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 async function finger(page) {
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1, radiusX: 12, radiusY: 14, force: 0.6 }] });
+  let last = { x: 0, y: 0 };
   return {
+    /** The same spot once more, whatever is there now (a double tap). */
+    async tapAgain({ ms = 70 } = {}) { await touch('touchStart', last.x, last.y); await sleep(ms); await touch('touchEnd', last.x, last.y); },
     /** Press the middle of an element (string selector or locator). Returns where, or null when it isn't there. */
     async press(target, { ms = 120, dx = 0, dy = 0, during = null } = {}) {
       const loc = (typeof target === 'string' ? page.locator(target) : target).first();
@@ -17,6 +20,7 @@ async function finger(page) {
       const b = await loc.boundingBox({ timeout: 2000 }).catch(() => null);
       if (!b) return null;
       const x = b.x + b.width / 2, y = b.y + b.height / 2;
+      last = { x, y };
       await touch('touchStart', x, y);
       if (during) await during();
       const steps = 4;

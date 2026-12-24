@@ -588,6 +588,11 @@
   const DD_TIER_CLS = ['dd-t0', 'dd-t1', 'dd-t2', 'dd-t3', 'dd-t4'];
   /** What the TV's answer judge (public/judge.js) said about an off-chart answer. @param {string | null} r */
   const ddRobot = (r) => (r === 'fits' ? '🤖 fits: it counts' : r === 'doubt' ? '🤖 doubts it' : r === 'unsure' ? '🤖 not sure' : '');
+  /** The Deep End phone: taps on this screen the TV hasn't shown back yet (an answer's vote, a 🤯), so several
+   * can follow each other quickly. `payload`: still to be sent.
+   * @type {Map<string, { ok: boolean, payload: any }>} */
+  const ddTaps = new Map();
+  let ddTapKey = '';
   register('deepend', {
     host(s) {
       const g = s.gameState;
@@ -616,6 +621,8 @@
     },
     player(s) {
       const g = s.gameState, you = s.you;
+      const key = `${g.round}|${g.prompt}|${s.phase}`;
+      if (key !== ddTapKey) { ddTapKey = key; ddTaps.clear(); }
       if (s.phase === 'dd-answer') {
         const status = you.answer ? `<p class="dd-mine">Your answer: <b>“${esc(you.answer)}”</b> · ${you.onChart ? '✓ on our chart' : '❓ not on our chart: the room will judge it'}</p>` : '';
         return `${ddTag(g)}<h2 class="prompt">${esc(g.prompt)}</h2>${status}
@@ -624,18 +631,57 @@
       }
       if (s.phase === 'dd-judge') {
         if (!(you.judge || []).length) return waiting('Nothing for you to judge', 'The room is deciding what counts…');
-        return `<h2>Does it count for “${esc(g.prompt)}”?</h2><div class="dd-votes">${you.judge.map((/** @type {any} */ j) => `<div class="dd-vote"><p class="prompt said">${esc(j.text)}</p>${j.robot ? `<p class="hint">${ddRobot(j.robot)}</p>` : ''}
-          <div class="crush-pair"><button class="vote-btn" data-send="${esc(JSON.stringify({ judge: j.key, ok: true }))}" aria-pressed="${j.vote === true}">👍 Counts</button>
-          <button class="vote-btn bad" data-send="${esc(JSON.stringify({ judge: j.key, ok: false }))}" aria-pressed="${j.vote === false}">👎 Nope</button></div></div>`).join('')}</div>`;
+        // An answer the TV's judge 🤖 just let count keeps its place (its buttons off), and every row has a line
+        // for the judge's hint: the verdicts land seconds later, and rows that moved lost the tap under way.
+        /** @type {{ key: string, text: string, vote?: boolean | null, robot: string | null }[]} */
+        const rows = [...you.judge];
+        for (const x of you.settled || []) rows.splice(x.at, 0, { ...x, robot: 'fits' });
+        const voteOf = (/** @type {any} */ j) => { const t = ddTaps.get(j.key); return j.robot === 'fits' ? true : t ? t.ok : j.vote; };
+        const btn = (/** @type {any} */ j, /** @type {boolean} */ ok) => `<button class="vote-btn${ok ? '' : ' bad'}" data-send="${esc(JSON.stringify({ judge: j.key, ok }))}" aria-pressed="${voteOf(j) === ok}" ${j.robot === 'fits' ? 'disabled' : ''}>${ok ? '👍 Counts' : '👎 Nope'}</button>`;
+        return `<h2>Does it count for “${esc(g.prompt)}”?</h2><div class="dd-votes">${rows.map((j) => `<div class="dd-vote"><p class="prompt said">${esc(j.text)}</p><p class="hint">${ddRobot(j.robot) || '&nbsp;'}</p>
+          <div class="crush-pair">${btn(j, true)}
+          ${btn(j, false)}</div></div>`).join('')}</div>${you.judge.every((/** @type {any} */ j) => typeof voteOf(j) === 'boolean') ? '<p class="hint">✓ Your votes are in. You can still change them.</p>' : ''}`;
       }
       const row = you.row;
       const head = !row || row.tier === null ? `<h1>${row && row.text ? 'Belly flop! 💦' : 'You stayed on the dock'}</h1><p>${row && row.note ? esc(row.note) : 'Dive in next time!'}</p>`
         : `<h1>${esc(row.tierName)}! ${row.m} m 🤿</h1><p class="prompt">“${esc(row.text)}” · +${row.gained}</p>${row.note ? `<p>${esc(row.note)}</p>` : ''}`;
       // 🤯 on the others' answers while the dives play (+25 each to them, × the stakes).
       const others = ((g.result || {}).rows || []).filter((/** @type {any} */ r) => r.text && r.id !== you.playerId);
-      const wowed = new Set(you.wowed || []);
+      const wowed = new Set([...(you.wowed || []), ...ddTaps.keys()]);
       return head + (others.length ? `<p class="hint">Never heard of it? 🤯 gives them +${25 * (g.multiplier || 1)}</p><div class="vote-list fill dd-wows">${others.map((/** @type {any} */ r) =>
         `<button class="vote-btn" data-send="${esc(JSON.stringify({ wow: r.id }))}" aria-pressed="${wowed.has(r.id)}" ${wowed.has(r.id) ? 'disabled' : ''}>🤯 “${esc(r.text)}”</button>`).join('')}</div>` : '');
+    },
+    bind(root, api) {
+      // Several answers to tap on one screen: the usual tap (play.js) locks every button until the TV has
+      // answered, so the second of two quick taps did nothing. Here each tap shows at once and they go one after
+      // the other (a new send would call off one still waiting for the link to come back).
+      let sending = false;
+      const next = () => {
+        const t = sending ? undefined : [...ddTaps].find(([, x]) => x.payload);
+        if (!t) return;
+        const [id, tap] = t, payload = tap.payload;
+        tap.payload = null;
+        sending = true;
+        api.send(payload, (/** @type {boolean} */ ok) => {
+          sending = false;
+          if (!ok && ddTaps.get(id) === tap) { ddTaps.delete(id); api.rerender(); } // it didn't go: back to what the TV has
+          next();
+        });
+      };
+      const onTap = (/** @type {Event} */ e) => {
+        const b = /** @type {HTMLButtonElement | null} */ (window.Rumpus.hit(e.target, '[data-send]'));
+        if (!b) return;
+        e.stopPropagation();
+        if (b.disabled) return;
+        const payload = JSON.parse(b.dataset.send || '{}');
+        const id = String(payload.judge !== undefined ? payload.judge : payload.wow);
+        ddTaps.set(id, { ok: payload.ok !== false, payload });
+        window.Rumpus.haptic(12);
+        api.rerender();
+        next();
+      };
+      root.addEventListener('click', onTap, true);
+      api.onCleanup(() => root.removeEventListener('click', onTap, true));
     },
   });
 
@@ -673,22 +719,44 @@
   });
 
   // ---------------------------------------------------------------- Campfire Consensus
+  /** The answers tapped in this herd call: kept here, so a redraw of the screen can't lose them. @type {{ key: string, picks: Set<number> }} */
+  let herdCall = { key: '', picks: new Set() };
   register('majority', {
-    // Herd call: tap answers on/off locally, then lock the set in.
+    // Herd call: tap answers on/off, then lock the set in. The TV hears every tap too, so what is
+    // tapped counts even when the clock runs out before "Lock in".
     bind(root, api) {
+      const s = api.state || {}, g = s.gameState || {};
+      if (s.phase !== 'mr-herd' || !root.querySelector('.herd-lock')) return;
+      const key = JSON.stringify([s.code, g.round, g.skipSeq, g.prompt, g.answers]);
+      if (herdCall.key !== key) herdCall = { key, picks: new Set((s.you && s.you.draft) || []) }; // (a reloaded page: the TV still knows)
+      const picks = herdCall.picks;
+      const show = () => {
+        root.querySelectorAll('[data-herd]').forEach((/** @type {Element} */ b) => {
+          const on = picks.has(Number(/** @type {HTMLElement} */ (b).dataset.herd));
+          b.setAttribute('aria-pressed', String(on));
+          b.classList.toggle('on', on);
+        });
+        const lock = /** @type {HTMLButtonElement} */ (root.querySelector('.herd-lock'));
+        const n = picks.size;
+        lock.dataset.send = JSON.stringify(n ? { herd: [...picks] } : { none: true });
+        lock.disabled = n === 1; // one answer alone matches nothing: the button says what is missing
+        lock.classList.toggle('none', !n);
+        lock.textContent = n === 0 ? 'None of them match' : n === 1 ? 'Now tap what matches it' : `Lock in: these ${n} match`;
+      };
+      const draft = () => (api.sendFast || api.send)({ herd: [...picks], draft: Date.now() });
       const onClick = (/** @type {Event} */ e) => {
         const b = window.Rumpus.hit(e.target, '[data-herd]');
-        if (!b) return;
-        const on = b.getAttribute('aria-pressed') !== 'true';
-        b.setAttribute('aria-pressed', String(on));
-        b.classList.toggle('on', on);
+        if (!b || root.querySelector('.herd-lock.sent')) return; // (already on its way)
+        const i = Number(b.dataset.herd);
+        if (!picks.delete(i)) picks.add(i);
+        show();
         window.Rumpus.haptic(10);
-        const picked = [...root.querySelectorAll('[data-herd][aria-pressed="true"]')].map((x) => Number(/** @type {HTMLElement} */ (x).dataset.herd));
-        const lock = /** @type {HTMLButtonElement | null} */ (root.querySelector('.herd-lock'));
-        if (lock) { lock.dataset.send = JSON.stringify({ herd: picked }); lock.disabled = !picked.length; }
+        draft();
       };
+      show();
       root.addEventListener('click', onClick);
-      api.onCleanup(() => root.removeEventListener('click', onClick));
+      const again = setInterval(() => { if (picks.size) draft(); }, 1500); // a lost one, or a link that was down
+      api.onCleanup(() => { root.removeEventListener('click', onClick); clearInterval(again); });
     },
     host(s) {
       const g = s.gameState;
@@ -699,7 +767,7 @@
       }
       if (s.phase === 'mr-herd') {
         return `${roundTag(g)}<h1 class="prompt">${esc(g.prompt)}</h1>
-          <p class="big-sub">🐑 The herd call: on your phones, tap every answer that counts as <b>the same herd</b>. ${T}</p>
+          <p class="big-sub">🐑 The herd call: on your phones, tap the answers that mean <b>the same thing</b>. ${T}</p>
           <div class="herd-cards">${(g.answers || []).map((/** @type {string} */ a) => `<span class="herd-card">${esc(a)}</span>`).join('')}</div>
           ${count(g.judgedCount, g.totalPlayers, 'herd calls in')}${waitingRow(g.waitingOn, 'deciding')}`;
       }
@@ -728,14 +796,15 @@
         if (you.herdVoted) return waiting('Herd call in', 'The room decides which answers count as the same…');
         const answers = /** @type {string[]} */ (g.answers || []);
         return `<h2 class="prompt">${esc(g.prompt)}</h2>
-          <p>🐑 Which answers are <b>the herd</b>? Tap every one that means the same thing as the winning answer (a majority decides).</p>
-          <div class="vote-list fill herd-pick">${answers.map((a, i) => `<button type="button" class="vote-btn herd-opt" data-herd="${i}" aria-pressed="false">${esc(a)}${i === you.mine ? ' <small>(yours)</small>' : ''}</button>`).join('')}</div>
-          <button class="wide herd-lock" data-send='{"herd":[]}' disabled>Lock in my herd call</button>`;
+          <p>🐑 Tap the answers that mean <b>the same thing</b>. If most of you agree, they count as one.</p>
+          <div class="vote-list fill herd-pick${answers.length > 4 ? ' many' : ''}">${answers.map((a, i) => `<button type="button" class="vote-btn herd-opt" data-herd="${i}" aria-pressed="false">${esc(a)}${i === you.mine ? ' <small>(yours)</small>' : ''}</button>`).join('')}</div>
+          <button class="wide herd-lock none" data-send='{"none":true}'>None of them match</button>`;
       }
       if (!you.answer) return '<h1>No answer ⏱</h1>'; // (or joined during the reveal)
       return `<h1>${you.matched ? `Matched ${you.matched} other${you.matched === 1 ? '' : 's'}!` : 'All alone ✗'}</h1>
         <p class="prompt">${esc(you.answer)}</p>
-        ${you.bet != null ? `<p>${you.bet === you.matched ? '🎯 Your bet was spot on!' : `You bet ${you.bet}.`}</p>` : ''}`;
+        ${you.bet != null ? `<p>${you.bet === you.matched ? '🎯 Your bet was spot on!' : `You bet ${you.bet}.`}</p>` : ''}
+        ${g.result && g.result.called ? `<p>🐑 ${g.result.matched ? `The room matched: ${esc(g.result.matched)}` : 'Most of you didn\'t agree on a match.'}</p>` : ''}`;
     },
   });
 
@@ -812,17 +881,26 @@
   /** Porch Confessions phone: this phone's truth/lie calls while judging (author id → true = real). @type {Map<string, boolean>} */
   const ttCalls = new Map();
   let ttKey = '';
-  /** The screen's sender while judging, and the clock that locks in what's picked when time runs out. @type {((payload: any) => void) | null} */
+  /** The screen's sender while judging, and the clock that locks in what's picked when time runs out. @type {((payload: any, onResult?: (ok: boolean) => void) => void) | null} */
   let ttSend = null;
+  /** The clock (its end) the picks already went out for by themselves. */
+  let ttSentAt = 0;
   /** @type {number | null} */
   let ttTimer = null;
   const ttStop = () => { if (ttTimer) window.clearTimeout(ttTimer); ttTimer = null; };
   /** (Re)start that clock: a vote to hurry moves it. The server waits 1.2 s longer for this. @param {number | null} [endsAt] */
   const ttAutoLock = (endsAt) => {
     ttStop();
-    const left = endsAt ? endsAt - window.Rumpus.time.now() : 0;
-    if (left <= 0) return;
-    ttTimer = window.setTimeout(() => { ttTimer = null; if (ttSend && ttCalls.size) ttSend({ calls: Object.fromEntries(ttCalls) }); }, left + 100);
+    const left = endsAt ? endsAt - window.Rumpus.time.now() + 100 : -Infinity;
+    // Still on inside the server's grace: a redraw just after 0 (someone else's calls coming in) used to stop
+    // the clock for good, and what was picked never went.
+    if (left <= -1000 || ttSentAt === endsAt) return;
+    ttTimer = window.setTimeout(() => {
+      ttTimer = null;
+      if (!ttSend || !ttCalls.size) return;
+      ttSentAt = endsAt || 0;
+      ttSend({ calls: Object.fromEntries(ttCalls) }, (ok) => { if (!ok) ttSentAt = 0; });
+    }, Math.max(0, left));
   };
   register('twotruths', {
     host(s) {
@@ -965,6 +1043,12 @@
   let crLast = null;
   let crKey = '';
   let crSending = false;
+  /** When this screen last put new things to tap under the finger, and the note shown for a reply. */
+  let crShown = 0;
+  /** @type {number | null} */
+  let crOpen = null;
+  /** A double tap's second half lands on whatever the first one brought up: it isn't an answer to it. */
+  const CR_DOUBLE_MS = 350;
   /** The night's three steps, with the current one lit. @param {number} at 0 notes, 1 replies, 2 dates */
   const crSteps = (at) => `<ol class="crush-steps">${['💌 Notes', '✍️ Replies', '🌙 Date'].map((t, i) => `<li class="${i === at ? 'on' : i < at ? 'done' : ''}">${t}</li>`).join('')}</ol>`;
   /** "2 of 3" as pips. @param {number} left @param {number} max */
@@ -1020,6 +1104,7 @@
           return crSteps(1) + crTodo(you.inbox.length ? `✓ All ${you.inbox.length} answered<br><small>Next: pick your date</small>` : 'Nobody wrote to you tonight 😢<br><small>Watch for replies to your notes below</small>') + outbox;
         }
         const n = open[0];
+        if (n.id !== crOpen) { crOpen = n.id; crShown = Date.now(); }
         return `${crSteps(1)}${crTodo(`✍️ Notes to answer: <b>${open.length}</b> <small>(${you.inbox.length - open.length} of ${you.inbox.length} done)</small>`)}
           <div class="crush-note crush-open"><b>${av(n.from, 'avatar')} ${esc(n.from)} wrote:</b><p class="prompt">“${esc(n.text)}”</p></div>
           <p class="hint">Your reply goes only to ${esc(n.from)}. Tap one, or write your own:</p>
@@ -1040,36 +1125,49 @@
     },
     bind(root, api) {
       // Delegated on the screen (removed on cleanup): buttons that a later update adds still work.
-      const sendNote = (/** @type {string} */ text) => {
+      /** Only spaces: say so (the form shakes) instead of doing nothing. @param {HTMLFormElement} f @param {HTMLInputElement} input */
+      const blank = (f, input) => { input.value = ''; f.reportValidity(); };
+      /** @param {string} text @param {() => void} went shows the tap was taken @param {() => void} [back] it didn't go */
+      const sendNote = (text, went, back) => {
         if (crSending || !crTo || !text.trim()) return;
         const to = crTo;
         const t = (api.state.gameState.targets || []).find((/** @type {any} */ x) => x.id === to);
         crSending = true;
+        went();
         api.send({ to, text }, (/** @type {boolean} */ ok) => {
           crSending = false;
-          if (!ok) return; // keep the recipient/form: the banner says it didn't go, so they can retry
+          if (!ok) { if (back) back(); return; } // keep the recipient/form: the banner says it didn't go, so they can retry
           crLast = t ? t.nickname : null;
           if (crTo === to) crTo = null;
           api.rerender();
         });
       };
+      // Before play.js sees the tap: a double tap on one emoji answered the next note too, and one on a
+      // person sent them the line that came up under the finger, or hit "← change" and closed the page again.
+      const onDouble = (/** @type {Event} */ e) => {
+        if (Date.now() - crShown < CR_DOUBLE_MS && window.Rumpus.hit(e.target, '.crush-card, [data-cr-to=""], .crush-emo, .crush-replies [data-send]')) e.stopPropagation();
+      };
       const onClick = (/** @type {Event} */ e) => {
         if (crSending) return;
         const to = window.Rumpus.hit(e.target, '[data-cr-to]');
-        if (to) { crTo = to.dataset.crTo || null; crLast = null; window.Rumpus.haptic(10); api.rerender(); return; }
+        if (to) { crTo = to.dataset.crTo || null; crLast = null; crShown = Date.now(); window.Rumpus.haptic(10); api.rerender(); return; }
         const card = window.Rumpus.hit(e.target, '.crush-card');
-        if (card) { window.Rumpus.haptic(12); sendNote(card.dataset.text || ''); }
+        if (card) { window.Rumpus.haptic(12); sendNote(card.dataset.text || '', () => card.classList.add('sent'), () => card.classList.remove('sent')); }
       };
       const onSubmit = (/** @type {Event} */ e) => {
         const f = /** @type {HTMLFormElement} */ (e.target);
         const input = /** @type {HTMLInputElement | null} */ (f.querySelector('input'));
         if (!input) return;
-        if (f.matches('.crush-form')) { e.preventDefault(); sendNote(input.value); }
+        if (f.matches('.crush-form')) {
+          e.preventDefault();
+          if (!input.value.trim()) { blank(f, input); return; }
+          sendNote(input.value, () => api.formSent(f)); // (a failed ack gives the button back)
+        }
         else if (f.matches('.crush-reply-form')) {
           e.preventDefault();
           if (crSending || f.querySelector('button.sent')) return;
           const text = input.value.trim();
-          if (!text) return;
+          if (!text) { blank(f, input); return; }
           crSending = true;
           window.Rumpus.haptic(12);
           api.formSent(f); // ✓ Sent; a failed ack unlocks/restores this button and leaves the draft
@@ -1079,9 +1177,10 @@
           });
         }
       };
+      root.addEventListener('click', onDouble, true);
       root.addEventListener('click', onClick);
       root.addEventListener('submit', onSubmit);
-      api.onCleanup(() => { root.removeEventListener('click', onClick); root.removeEventListener('submit', onSubmit); });
+      api.onCleanup(() => { root.removeEventListener('click', onDouble, true); root.removeEventListener('click', onClick); root.removeEventListener('submit', onSubmit); });
     },
   });
 
@@ -1991,8 +2090,11 @@
       if (scribbleEl) {
         const sp = window.Rumpus.drawPad(scribbleEl);
         const floatBtn = /** @type {HTMLButtonElement} */ (root.querySelector('#scribble-send'));
+        const FLOAT = floatBtn.textContent, FIRST = 'Draw something first ✏️';
+        // Once they draw, the button says what it does again (it went on asking for a drawing).
+        scribbleEl.addEventListener('pointerdown', () => { if (floatBtn.textContent === FIRST && !sp.isEmpty()) floatBtn.textContent = FLOAT; });
         floatBtn.addEventListener('click', () => {
-          if (sp.isEmpty()) { window.Rumpus.haptic([20, 60, 20]); floatBtn.textContent = 'Draw something first ✏️'; return; }
+          if (sp.isEmpty()) { window.Rumpus.haptic([20, 60, 20]); floatBtn.textContent = FIRST; return; }
           if (floatBtn.disabled) return;
           window.Rumpus.haptic(12);
           floatBtn.disabled = true;

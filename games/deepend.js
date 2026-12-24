@@ -361,9 +361,12 @@ class DeepEndGame extends BaseGame {
       return { gameState: c, you: { answer: mine || null, onChart: mine ? !!this.match(mine) : null } };
     }
     if (this.phase === 'dd-judge') {
-      const votes = this.offChart.filter((o) => !o.by.includes(id) && this.robot.get(o.key) !== 'fits')
+      const others = this.offChart.filter((o) => !o.by.includes(id));
+      const votes = others.filter((o) => this.robot.get(o.key) !== 'fits')
         .map((o) => ({ key: o.key, text: o.text, vote: (this.judging.get(o.key) || new Map()).get(id) ?? null, robot: this.robot.get(o.key) || null }));
-      return { gameState: c, you: { answer: mine || null, judge: votes, judged: this.judgedAll(id) } };
+      // The ones the TV's judge settled, and their place on the list: the phone keeps them there, so nothing moves under a finger.
+      const settled = others.map((o, at) => ({ at, key: o.key, text: o.text })).filter((o) => this.robot.get(o.key) === 'fits');
+      return { gameState: c, you: { answer: mine || null, judge: votes, settled, judged: this.judgedAll(id) } };
     }
     const row = this.result && this.result.rows.find((/** @type {{ id: string }} */ r) => r.id === id);
     const mineWows = [...this.wows].filter(([, set]) => set.has(id)).map(([who]) => who);

@@ -25,13 +25,13 @@ function play(n, fn) {
   try { game.start(); fn({ game, room, leave, say, bet, herd, scores }); } finally { game.destroy(); }
 }
 
-/** @type {{ host: (s: any) => string, player: (s: any) => string }} the real screens */
+/** @type {{ host: (s: any) => string, player: (s: any) => string, bind: (root: any, api: any) => void }} the real screens */
 const screens = (() => {
   /** @type {Record<string, any>} */ const games = {};
-  const Rumpus = { esc: String, av: () => '', signed: (/** @type {number} */ n) => '+' + n, clock: { add() {} },
+  const Rumpus = { esc: String, av: () => '', signed: (/** @type {number} */ n) => '+' + n, clock: { add() {} }, hit: (/** @type {any} */ el) => el, haptic() {},
     scoredList: (/** @type {any[]} */ l) => l.map((x) => x.nickname).join(), register: (/** @type {string} */ id, /** @type {any} */ g) => { games[id] = g; } };
   const src = fs.readFileSync(path.join(__dirname, '../../public/games.js'), 'utf8');
-  vm.runInNewContext(src, { window: { Rumpus, addEventListener() {} }, document: { addEventListener() {}, getElementsByClassName: () => [] }, console });
+  vm.runInNewContext(src, { window: { Rumpus, addEventListener() {} }, document: { addEventListener() {}, getElementsByClassName: () => [] }, console, setInterval, clearInterval });
   return games.majority;
 })();
 const tv = (/** @type {any} */ game) => screens.host({ phase: game.phase, gameState: game.hostGameState() });
@@ -144,3 +144,91 @@ test('the bet screen offers what a right call really pays (×1, ×2, ×3)', () =
     assert.strictEqual(game.room.players.get('p0').score - before, nobody);
   }
 }));
+
+// ---- "the buttons to select the matching words don't work" (Dec 24)
+
+test('the clock runs out before "Lock in": the matching words already tapped still count', () => play(4, ({ game, say, bet, scores }) => {
+  say(['couch', 'sofa', 'lamp', 'rug']); bet([1, 1, 0, 0]);
+  const at = (/** @type {string} */ a) => game.groups.findIndex((/** @type {any} */ g) => g.label === a);
+  const both = [at('couch'), at('sofa')];
+  assert.strictEqual(game.handleSubmit('p0', { herd: both, draft: 20 }), true);
+  game.handleSubmit('p0', { herd: [both[0]], draft: 10 }); // an older one, late
+  game.handleSubmit('p1', { herd: both, draft: 5 });
+  game.handleSubmit('p2', { herd: [at('lamp')], draft: 5 }); // never finished
+  assert.deepStrictEqual([game.phase, game.herdVotes.size], ['mr-herd', 0], 'a tap is not a locked call');
+  assert.deepStrictEqual(game.playerView('p0').you.draft, both, 'a reloaded phone gets its taps back');
+  assert.deepStrictEqual(game.playerView('p1').you.herdVoted, false);
+  game.skip();
+  assert.deepStrictEqual(game.result.groups[0].count, 2);
+  assert.deepStrictEqual(scores(), [350, 350, 50, 50]);
+  assert.match(phone(game, 'p0'), /The room matched: couch = sofa/);
+}));
+
+test('"None of them match" is a call of its own; a locked call beats the taps before it; a leaver\'s taps go', () => {
+  play(4, ({ game, say, bet }) => {
+    say(['ant', 'bee', 'cow', 'dog']); bet([0, 0, 0, 0]);
+    game.handleSubmit('p0', { herd: [0, 1], draft: 1 });
+    for (const id of ['p0', 'p1', 'p2']) assert.notStrictEqual(game.handleSubmit(id, { none: true }), false);
+    assert.strictEqual(game.phase, 'mr-herd');
+    game.handleSubmit('p3', { herd: [0, 1] });
+    assert.strictEqual(game.phase, 'mr-reveal');
+    assert.deepStrictEqual(game.result.groups.map((/** @type {any} */ g) => g.count), [1, 1, 1, 1]);
+    assert.match(phone(game, 'p0'), /didn't agree on a match/);
+  });
+  play(4, ({ game, say, bet, leave }) => {
+    say(['ant', 'bee', 'cow', 'dog']); bet([0, 0, 0, 0]);
+    game.handleSubmit('p0', { herd: [1, 2], draft: 1 });
+    leave('p0');
+    game.skip();
+    assert.strictEqual(game.result.matched, null);
+  });
+});
+
+/** The herd call's buttons, just enough of a page to press them. @param {any} state */
+function herdPage(state) {
+  const el = (/** @type {Record<string, string>} */ dataset) => {
+    /** @type {Set<string>} */ const cls = new Set();
+    /** @type {Record<string, string>} */ const attrs = {};
+    return { dataset, attrs, disabled: false, textContent: '', setAttribute: (/** @type {string} */ k, /** @type {string} */ v) => { attrs[k] = v; },
+      classList: { contains: (/** @type {string} */ c) => cls.has(c), toggle: (/** @type {string} */ c, /** @type {boolean} */ on) => { if (on) cls.add(c); else cls.delete(c); } } };
+  };
+  const opts = state.gameState.answers.map((/** @type {string} */ _, /** @type {number} */ i) => el({ herd: String(i) }));
+  const lock = el({});
+  /** @type {((e: any) => void)[]} */ let on = [];
+  /** @type {(() => void)[]} */ const cleanups = [];
+  /** @type {any[]} */ const sent = [];
+  const root = {
+    querySelector: (/** @type {string} */ q) => (q === '.herd-lock' || lock.classList.contains('sent') ? lock : null),
+    querySelectorAll: () => opts,
+    addEventListener: (/** @type {string} */ _, /** @type {any} */ fn) => on.push(fn),
+    removeEventListener: (/** @type {string} */ _, /** @type {any} */ fn) => { on = on.filter((x) => x !== fn); },
+  };
+  screens.bind(root, { state, send: () => {}, sendFast: (/** @type {any} */ p) => sent.push(p), onCleanup: (/** @type {() => void} */ fn) => cleanups.push(fn) });
+  return { lock, sent, tap: (/** @type {number} */ i) => on.forEach((fn) => fn({ target: opts[i] })), on: () => opts.map((/** @type {any} */ o) => o.classList.contains('on')), close: () => cleanups.forEach((fn) => fn()) };
+}
+
+test('the herd call\'s buttons: on, off, what Lock in says and sends, and a redraw or reload keeps the taps', () => {
+  const state = (/** @type {number[]} */ draft, round = 1) => ({ code: 'TEST', phase: 'mr-herd', gameState: { round, prompt: 'q', answers: ['a', 'b', 'c'] }, you: { mine: 0, draft } });
+  /** @type {ReturnType<typeof herdPage>[]} */ const pages = [];
+  const open = (/** @type {any} */ s) => { const p = herdPage(s); pages.push(p); return p; };
+  try {
+    const p = open(state([]));
+    assert.deepStrictEqual([p.lock.disabled, p.lock.dataset.send, p.lock.textContent], [false, '{"none":true}', 'None of them match']);
+    p.tap(0);
+    assert.deepStrictEqual([p.lock.disabled, p.lock.textContent], [true, 'Now tap what matches it']);
+    p.tap(2);
+    assert.deepStrictEqual([p.lock.disabled, p.lock.dataset.send], [false, '{"herd":[0,2]}']);
+    p.tap(0); p.tap(1);
+    assert.deepStrictEqual(p.on(), [false, true, true]);
+    assert.deepStrictEqual([...p.sent[p.sent.length - 1].herd], [2, 1], 'the TV hears every tap');
+    p.lock.classList.toggle('sent', true);
+    p.tap(0);
+    assert.deepStrictEqual(p.on(), [false, true, true], 'on its way: no more changes');
+    p.close();
+    const again = open(state([0])); // drawn again: this phone knows better than the TV's older copy
+    assert.deepStrictEqual(again.on(), [false, true, true]);
+    assert.strictEqual(again.lock.dataset.send, '{"herd":[2,1]}');
+    assert.deepStrictEqual(open(state([0, 1], 2)).on(), [true, true, false], 'a page that just loaded takes the TV\'s copy');
+    assert.deepStrictEqual(open(state([], 3)).on(), [false, false, false], 'a new round starts clean');
+  } finally { pages.forEach((x) => x.close()); }
+});
