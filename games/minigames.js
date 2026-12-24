@@ -12,8 +12,8 @@ const { BaseGame } = require('./base');
 
 const env = (/** @type {string} */ k, /** @type {number} */ d) => parseInt(process.env[k] || String(d), 10);
 const INTRO_MS = env('RUMPUS_MG_INTRO_MS', 3500);
-// How-to slides (room setting `tutorial`): three per event, instead of the short intro. The game's first event waits
-// for the title card (4 s, public/host.js showIntro) to leave. Both follow INTRO_MS, so fast tests stay fast.
+// How-to slides (room setting `tutorial`): three per event, instead of the short intro. The game's first event, slides
+// or not, waits for the title card (4 s, public/host.js showIntro) to leave. Both follow INTRO_MS, so fast tests stay fast.
 const SLIDE_MS = env('RUMPUS_MG_SLIDE_MS', Math.round(INTRO_MS * 0.8));
 const CARD_WAIT_MS = Math.round(INTRO_MS * 1.15);
 // Playtest: 6 s result screens were the main dead air between minis.
@@ -154,7 +154,7 @@ class MinigamesGame extends BaseGame {
     this.phase = 'mg-intro';
     const wait = this.round === 1 ? CARD_WAIT_MS : 0;
     this.how = this.room.settings && this.room.settings.tutorial !== false ? { at: Date.now() + wait, ms: SLIDE_MS } : null;
-    this.setTimer(this.how ? wait + SLIDE_MS * 3 : INTRO_MS, () => this.play(), false);
+    this.setTimer(wait + (this.how ? SLIDE_MS * 3 : INTRO_MS), () => this.play(), false);
     this.push();
   }
 
@@ -181,11 +181,18 @@ class MinigamesGame extends BaseGame {
         // Harder and less predictable (playtest: "too easy"): 18–64 of them, 3–5 s to count, some in
         // clumps, three sizes and three glows — the faint ones are easy to miss.
         const n = r.int(18, 64);
+        /** @type {Set<string>} */
+        const taken = new Set(); // never two on the same spot: one would count but nobody could see it
         const clumps = Array.from({ length: r.int(1, 3) }, () => ({ x: r.int(15, 85), y: r.int(15, 80) }));
         const flies = Array.from({ length: n }, () => {
           const c = r.next() < 0.5 ? clumps[r.int(0, clumps.length - 1)] : null;
-          const x = c ? c.x + r.int(-9, 9) : r.int(4, 95), y = c ? c.y + r.int(-9, 9) : r.int(6, 91);
-          return { x: Math.max(2, Math.min(97, x)), y: Math.max(3, Math.min(94, y)), d: r.int(0, 9), s: r.int(0, 2), b: r.int(0, 2) };
+          let x = 0, y = 0;
+          do {
+            x = Math.max(2, Math.min(97, c ? c.x + r.int(-9, 9) : r.int(4, 95)));
+            y = Math.max(3, Math.min(94, c ? c.y + r.int(-9, 9) : r.int(6, 91)));
+          } while (taken.has(`${x},${y}`));
+          taken.add(`${x},${y}`);
+          return { x, y, d: r.int(0, 9), s: r.int(0, 2), b: r.int(0, 2) };
         });
         return { flies, showMs: r.int(Math.round(FLY_SHOW_MS * 0.6), FLY_SHOW_MS) };
       }
@@ -303,12 +310,14 @@ class MinigamesGame extends BaseGame {
       }
       case 'quickdraw':
         if (!payload.tap || this.early.has(id) || this.reactions.has(id)) return;
-        if (this.sub === 'wait') this.early.add(id); else this.reactions.set(id, reaction());
+        // (A tap made before GO that arrived just after it — a slow link — is early too, not a perfect 0 ms.)
+        if (this.sub === 'wait' || now - lag < this.goAt) this.early.add(id); else this.reactions.set(id, reaction());
         if (!this.maybeDone()) this.push();
         return;
       case 'fireflies': { // lock in while they're still on screen, or after
         const n = Number(payload.number);
-        if (!Number.isFinite(n) || n < 0 || n > 999 || this.entries.has(id)) return;
+        if (this.entries.has(id)) return; // already locked in
+        if (!Number.isFinite(n) || n < 0 || n > 999) return false;
         this.entries.set(id, Math.round(n));
         if (!this.maybeDone()) this.push();
         return;
