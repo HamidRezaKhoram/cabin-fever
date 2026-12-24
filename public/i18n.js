@@ -26,7 +26,7 @@
     'Waiting for the slowpokes… send some taunts below 👇': 'On attend les tortues… envoie des taquineries 👇',
     'Send it': 'Envoyer', 'Submit': 'Envoyer', 'Done': 'Terminé', 'Lock it in': 'Verrouiller', 'Locked in': 'Verrouillé',
     'Vote cast': 'Vote enregistré', 'Vote in': 'Vote enregistré', 'Ready': 'Prêt', 'Clue sent': 'Indice envoyé',
-    'Lie submitted': 'Mensonge envoyé', 'Passed it on': 'Transmis', 'Card played': 'Carte jouée', 'Card played ✓': 'Carte jouée ✓', 'Favourite locked in ❤': 'Préférée choisie ❤', 'Tap your favourite: its author gets bonus points.': 'Touche ta préférée : son auteur gagne des points bonus.', 'Everyone else: ❤ your favourite on your phone!': 'Les autres : ❤ votre préférée sur le téléphone !', '❤ Room favourite': '❤ Préférée de la salle',
+    'Lie submitted': 'Mensonge envoyé', 'Passed it on': 'Transmis', 'Card played': 'Carte jouée', 'Card played ✓': 'Carte jouée ✓', 'Favourite locked in ❤': 'Préférée choisie ❤', 'Tap your favourite: its author gets bonus points.': 'Touche ta préférée : son auteur gagne des points bonus.', 'Tap your favourite, just for fun: too few cards for a bonus.': 'Touche ta préférée, juste pour rire : trop peu de cartes pour un bonus.', 'Everyone else: ❤ your favourite on your phone!': 'Les autres : ❤ votre préférée sur le téléphone !', '❤ Room favourite': '❤ Préférée de la salle',
     'Guess locked': 'Réponse verrouillée', 'Guess locked in ✓': 'Réponse verrouillée ✓', 'Answer + bet locked': 'Réponse + pari verrouillés',
     'Your answer…': 'Ta réponse…', 'Your funniest answer…': 'Ta réponse la plus drôle…', 'Your convincing lie…': 'Ton mensonge convaincant…',
     'Describe it…': 'Décris-le…', 'One-word clue': 'Indice en un mot', 'Which is funnier?': 'Laquelle est la plus drôle ?',

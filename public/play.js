@@ -691,7 +691,7 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
       if (!you.isCzar) {
         // While the Czar judges: tap the room favourite (+bonus to its author; not your own card).
         if (you.fav != null) return `<h1>Favourite locked in ❤</h1><p>${esc(g.czarNickname)} is judging…</p>`;
-        return `<h2 class="prompt">${esc(g.blackCard)}</h2><p>${esc(g.czarNickname)} is judging…</p><p>Tap your favourite: its author gets bonus points.</p><div class="vote-list fill">` +
+        return `<h2 class="prompt">${esc(g.blackCard)}</h2><p>${esc(g.czarNickname)} is judging…</p><p>${g.favBonus === false ? 'Tap your favourite, just for fun: too few cards for a bonus.' : 'Tap your favourite: its author gets bonus points.'}</p><div class="vote-list fill">` +
           g.submissions.map((/** @type {any} */ s) => (s.mine
             ? `<button class="vote-btn" disabled>${esc(s.text)}</button>`
             : `<button class="vote-btn" data-send='{"fav":${s.index}}'>❤ ${esc(s.text)}</button>`)).join('') + '</div>';
