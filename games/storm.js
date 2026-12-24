@@ -77,6 +77,8 @@ class StormGame extends BaseGame {
   constructor(room, push) {
     super(room, push);
     this.doubleFinal = false; // points come from winning, not from rounds
+    /** @type {Map<string, string>} everyone dealt in, by name: screens still name someone who left */
+    this.names = new Map(this.playerIds().map((id) => [id, super.nick(id)]));
     const ids = this.rng.shuffle(this.playerIds());
     const deck = this.rng.shuffle(roleDeck(ids.length));
     /** @type {Map<string, RoleId>} */
@@ -130,6 +132,8 @@ class StormGame extends BaseGame {
     this.winner = null;
     /** The chore whose Second Wind was used already (-1: none). */
     this.windSpent = -1;
+    /** Second Wind spared the crew just voted down (the storm meter stayed where it was). */
+    this.spared = false;
     this.winReason = '';
     /** Lookout's sighting: two guests, one of them a (non-Sly) raccoon — a lead, not an answer. */
     const lookoutId = ids.find((id) => this.roles.get(id) === 'lookout') || null;
@@ -156,6 +160,8 @@ class StormGame extends BaseGame {
 
   /** How many chores decide the game, in words. @param {boolean} [cap] */
   needWord(cap = false) { const w = WORDS[this.need] || String(this.need); return cap ? w[0].toUpperCase() + w.slice(1) : w; }
+  /** @param {string} id */
+  nick(id) { return this.names.get(id) || super.nick(id); }
   /** @param {string} id */
   side(id) { const r = this.roles.get(id); return r ? ROLES[r].side : 'cottage'; }
   leader() { return this.seats[this.leaderIdx % this.seats.length]; }
@@ -200,8 +206,18 @@ class StormGame extends BaseGame {
   allowed() {
     const ids = this.playerIds();
     if (this.event !== 'bear') return ids;
-    const ok = ids.filter((id) => !this.lastCrew.includes(id));
+    const ok = this.rested();
     return ok.length >= this.crewSize() ? ok : ids; // never an impossible crew
+  }
+
+  /** Everyone who wasn't on the last crew. */
+  rested() { return this.playerIds().filter((id) => !this.lastCrew.includes(id)); }
+
+  /** The event as the screens tell it (a Bear Sighting that can't bar anyone says so). */
+  eventView() {
+    const e = { id: this.event, ...EVENTS[this.event] };
+    if (this.event === 'bear' && this.rested().length < this.crewSize()) e.desc = 'The last crew should stay in, but too few others are left: anyone may go.';
+    return e;
   }
 
   /** @param {string} id @param {string[]} crew */
@@ -224,10 +240,11 @@ class StormGame extends BaseGame {
     const approved = yes > this.votes.size / 2;
     this.phase = 'st-votes';
     this.approved = approved;
+    this.spared = false;
     if (!approved) {
       // Second Wind spares one vote-down per chore. (The event stays with the chore now, so "every
       // time" meant a Second Wind chore could be voted down forever: the storm never came.)
-      if (this.event === 'wind' && this.windSpent !== this.chore()) this.windSpent = this.chore();
+      if (this.event === 'wind' && this.windSpent !== this.chore()) { this.windSpent = this.chore(); this.spared = true; }
       else this.storm += 1;
       if (this.storm >= 3) { this.winner = 'raccoon'; this.winReason = 'The room argued too long — the storm hit an unprepared cottage.'; }
     }
@@ -245,6 +262,8 @@ class StormGame extends BaseGame {
   toCrew() {
     this.storm = 0;
     this.phase = 'st-crew';
+    // The whole crew left during the vote: nobody to wait for.
+    if (!this.crew.some((c) => this.room.players.has(c))) return this.playChore();
     this.setTimer(CREW_MS, () => this.playChore());
     this.push();
   }
@@ -264,8 +283,12 @@ class StormGame extends BaseGame {
     this.chores[i] = ok;
     // Lucky Loon points and the Leaky Canoe's storm come when the last card has flipped: given at
     // once, the scores and the storm meter told every screen the chore's fate before the cards did.
+    // The bonfire's card too: the leader's phone told it while the TV's cards were still flipping.
     const crew = [...this.crew], event = this.event;
+    /** @type {(() => void) | null} */
+    let bonfire = null;
     this.fate = () => {
+      if (bonfire) bonfire();
       if (ok && event === 'lucky') for (const id of crew) if (this.room.players.has(id)) this.playGains[id] = (this.playGains[id] || 0) + this.award(id, LUCKY);
       if (!ok && event === 'leaky') this.storm = Math.min(2, this.storm + 1);
     };
@@ -273,10 +296,10 @@ class StormGame extends BaseGame {
     this.lastPlayed = { crew: [...this.crew], cards: new Map(this.cards) };
     // Bonfire: the leader privately sees one crew card.
     // (Never the leader's own card — they know it — and a Snoop's earlier result is kept, not replaced.)
-    const others = this.crew.filter((x) => x !== this.leader());
+    const others = this.crew.filter((x) => x !== this.leader() && this.room.players.has(x));
     if (this.event === 'bonfire' && others.length) {
-      const who = this.rng.shuffle(others)[0];
-      this.addPeek(this.leader(), `🔥 By the bonfire you saw ${this.nick(who)} play ${this.cards.get(who) === 'help' ? 'HELP' : 'SABOTAGE'}.`);
+      const who = this.rng.shuffle(others)[0], leader = this.leader(), card = this.cards.get(who);
+      bonfire = () => this.addPeek(leader, `🔥 By the bonfire you saw ${this.nick(who)} play ${card === 'help' ? 'HELP' : 'SABOTAGE'}.`);
     }
     this.reveal = { ok, cards, fixed, needed, index: i };
     const done = this.chores.filter((c) => c === true).length, ruined = this.chores.filter((c) => c === false).length;
@@ -309,8 +332,10 @@ class StormGame extends BaseGame {
     if (this.flipTimer) clearTimeout(this.flipTimer);
   }
 
-  /** Raccoons hunt the Lookout when the cottage won (and there is one). @param {string} id */
-  hunting(id) { return this.winner === 'cottage' && !!this.lookoutId && this.side(id) === 'raccoon'; }
+  /** Raccoons hunt the Lookout when the cottage won (and the Lookout is still here to be named). */
+  huntOn() { return this.winner === 'cottage' && !!this.lookoutId && this.room.players.has(this.lookoutId); }
+  /** @param {string} id */
+  hunting(id) { return this.huntOn() && this.side(id) === 'raccoon'; }
   accuseDone() { return this.playerIds().every((id) => this.accusations.has(id) || this.unmask.has(id)); }
 
   toAccuse() {
@@ -347,13 +372,15 @@ class StormGame extends BaseGame {
     this.push();
   }
 
-  /** @param {string} id @param {Record<string, any>} payload */
+  /** @param {string} id @param {Record<string, any>} payload @returns {void | boolean} `false` = turned down */
   handleSubmit(id, payload) {
     if (this.phase === 'st-roles' && payload.ready) {
       this.ready.add(id);
       if (this.allIn(this.ready)) this.nextChore(); else this.push();
     } else if (this.phase === 'st-talk' && Array.isArray(payload.crew)) {
       this.pickCrew(id, payload.crew.filter((/** @type {unknown} */ x) => typeof x === 'string'));
+      // Turned down (someone left as Send was tapped): say so, or the phone shows it as sent.
+      if (this.phase === 'st-talk' && id === this.leader()) return false;
     } else if (this.phase === 'st-vote' && typeof payload.vote === 'boolean' && !this.votes.has(id)) {
       this.votes.set(id, payload.vote);
       if (this.allIn(this.votes)) this.countVotes(); else this.push();
@@ -371,7 +398,7 @@ class StormGame extends BaseGame {
       if (who === id || !this.room.players.has(who)) return void this.push(); // re-enable the phone's buttons
       this.hunches.set(id, who);
       this.push();
-    } else if (typeof payload.snoop === 'string' && this.roles.get(id) === 'snoop' && !this.used.has(id) && this.lastPlayed && this.lastPlayed.crew.includes(payload.snoop) && ['st-reveal', 'st-talk'].includes(this.phase)) {
+    } else if (typeof payload.snoop === 'string' && this.roles.get(id) === 'snoop' && !this.used.has(id) && this.lastPlayed && this.lastPlayed.crew.includes(payload.snoop) && this.canSnoopNow()) {
       const who = payload.snoop;
       this.used.add(id);
       this.addPeek(id, `🔍 You snooped: ${this.nick(who)} played ${this.lastPlayed.cards.get(who) === 'help' ? 'HELP' : 'SABOTAGE'}.`);
@@ -379,12 +406,15 @@ class StormGame extends BaseGame {
     } else if (this.phase === 'st-accuse' && typeof payload.accuse === 'string' && !this.accusations.has(id) && !this.unmask.has(id)) {
       // (Payloads are checked for type: a crafted {toString: 1} used to throw and show the glitch banner.)
       const who = payload.accuse;
-      if (who === id || !this.room.players.has(who)) return;
+      if (who === id || !this.room.players.has(who)) return false; // (they may have just left: pick again)
       // The cottage won: raccoons don't accuse, they try to unmask the Lookout.
       if (this.hunting(id)) this.unmask.set(id, who); else this.accusations.set(id, who);
       if (this.accuseDone()) this.final(); else this.push();
     }
   }
+
+  /** When the Snoop may look at the last chore's cards: once they have flipped, until the next vote. */
+  canSnoopNow() { return this.phase === 'st-talk' || (this.phase === 'st-reveal' && this.flipped()); }
 
   /** The side with nobody left, if one is empty (the other side wins). */
   sideGone() {
@@ -424,14 +454,16 @@ class StormGame extends BaseGame {
   // --- views ------------------------------------------------------------------
 
   boardView() {
-    const i = this.chore();
     const flipped = this.flipped();
+    // The chore on screen: the one being revealed (not the next), and none once the game is decided.
+    const over = this.phase === 'st-accuse' || this.phase === 'st-final';
+    const i = this.phase === 'st-reveal' && this.reveal ? this.reveal.index : over ? -1 : this.chore();
     return {
       // Mid-reveal the board doesn't show the chore's fate yet (the cards are still flipping).
       chores: flipped || !this.reveal ? this.chores : this.chores.map((c, k) => (k === /** @type {{ index: number }} */ (this.reveal).index ? null : c)),
       choreNames: this.choreNames, choreIndex: i,
       storm: this.storm, leader: this.nick(this.leader()), crewSize: this.crewSize(),
-      event: { id: this.event, ...EVENTS[this.event] },
+      event: this.eventView(),
       crew: this.crew.map((id) => this.nick(id)),
       seats: this.seats.filter((id) => this.room.players.has(id)).map((id) => this.nick(id)),
       raccoons: this.roleDeckCount(),
@@ -445,7 +477,7 @@ class StormGame extends BaseGame {
     if (this.phase !== 'st-votes') return null;
     const yes = [...this.votes.values()].filter(Boolean).length;
     return {
-      approved: !!this.approved, yes, no: this.votes.size - yes,
+      approved: !!this.approved, spared: this.spared, yes, no: this.votes.size - yes,
       // Power Outage: only totals.
       list: this.event === 'outage' ? null : [...this.votes].map(([id, v]) => ({ nickname: this.nick(id), yes: v })),
     };
@@ -455,7 +487,7 @@ class StormGame extends BaseGame {
     return {
       ...this.boardView(),
       readyCount: this.ready.size, votedCount: this.votes.size, playedCount: this.cards.size, accusedCount: this.accusations.size + this.unmask.size,
-      hunt: this.phase === 'st-accuse' && this.winner === 'cottage' && !!this.lookoutId, stolen: this.stolen,
+      hunt: this.phase === 'st-accuse' && this.huntOn(), stolen: this.stolen,
       totalPlayers: this.room.players.size,
       votes: this.votesView(),
       reveal: this.phase === 'st-reveal' ? this.reveal : null,
@@ -498,7 +530,7 @@ class StormGame extends BaseGame {
         canDouble: raccoon && !this.used.has(id) && this.crew.includes(id),
         hunting: this.phase === 'st-accuse' && this.hunting(id),
         canFix: r === 'handyman' && !this.used.has(id) && this.crew.includes(id),
-        canSnoop: r === 'snoop' && !this.used.has(id) && !!this.lastPlayed && ['st-reveal', 'st-talk'].includes(this.phase)
+        canSnoop: r === 'snoop' && !this.used.has(id) && !!this.lastPlayed && this.canSnoopNow()
           ? this.lastPlayed.crew.filter((x) => x !== id && this.room.players.has(x)).map((x) => ({ id: x, nickname: this.nick(x) })) : [],
         peek: this.peeks.get(id) || null,
         accused: this.accusations.has(id) || this.unmask.has(id),

@@ -1669,7 +1669,7 @@
         const v = g.votes;
         mid = `<h1 class="${v.approved ? 'storm-yes' : 'storm-no'}">${v.approved ? '✔ The crew heads out' : '✘ Voted down'}</h1>
           ${v.list ? `<div class="storm-votes">${v.list.map((/** @type {{ nickname: string, yes: boolean }} */ x) => `<span class="${x.yes ? 'yes' : 'no'}">${av(x.nickname)} ${x.yes ? '✔' : '✘'}</span>`).join('')}</div>` : `<p class="big-sub">In the dark: ${v.yes} ✔ · ${v.no} ✘</p>`}
-          ${!v.approved ? `<p class="big-sub">The storm creeps closer… (${g.storm}/3)</p>` : ''}${g.winReason ? `<p class="prompt">${esc(g.winReason)}</p>` : ''}`;
+          ${!v.approved ? `<p class="big-sub">${v.spared ? `Second Wind: the storm holds off… (${g.storm}/3)` : `The storm creeps closer… (${g.storm}/3)`}</p>` : ''}${g.winReason ? `<p class="prompt">${esc(g.winReason)}</p>` : ''}`;
       } else if (s.phase === 'st-crew') mid = `<h1>The crew is at work…</h1>${stCrew(g.crew)}<p class="big-sub">Crew: help or sabotage, secretly ${T}</p>${count(g.playedCount, g.crew.length, 'done')}`;
       else if (s.phase === 'st-reveal') {
         const r = g.reveal;
@@ -1685,6 +1685,8 @@
     },
     player(s) {
       const g = s.gameState, you = s.you;
+      // A crew is picked fresh each time: the same chore and leader in the next game kept the old picks.
+      if (s.phase !== 'st-talk') { stPick.clear(); stPickKey = ''; }
       const allies = you.allies && you.allies.length ? `<p>🦝 Your fellow raccoons: <b>${you.allies.map(esc).join(', ')}</b></p>` : '';
       const spotted = (you.sighting || []).length ? `<p>👀 You saw <b>${you.sighting.map(esc).join('</b> and <b>')}</b> sneaking around the bins — one of them is a raccoon.</p>` : '';
       const card = `<button type="button" class="storm-rolecard ${you.role.side}" data-hold>
