@@ -1444,6 +1444,13 @@ function shrinkToStage() {
     z = lo;
     phaseView.style.setProperty('--shrink', z.toFixed(3));
   }
+  // One pixel too many can be plain rounding, or real (the screen could scroll by it): a hair smaller settles it.
+  if (stage.scrollHeight - stage.clientHeight === 1) {
+    phaseView.style.setProperty('--shrink', (z - 0.01).toFixed(3));
+    if (stage.scrollHeight - stage.clientHeight <= 0) z -= 0.01;
+    else if (z < 1) phaseView.style.setProperty('--shrink', z.toFixed(3));
+    else phaseView.style.removeProperty('--shrink');
+  }
   phaseView.classList.toggle('shrunk', z < 1);
 }
 window.addEventListener('resize', () => layoutStage(true));

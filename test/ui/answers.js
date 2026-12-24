@@ -58,6 +58,12 @@ async function answerChecks({ check, browser, watch, BASE }) {
       const at = `${width}x${height}`;
       const vote = recorded('quiplash', 'host', 'voting');
       vote.gameState.answers = [{ text: SHORT }, { text: LONG }];
+      // A prompt that takes two lines (it was one pixel too tall at 720p), then the usual one: the sizes below are for it.
+      vote.gameState.prompt = 'What the GPS lady says when you ignore her too many times';
+      await show(tv, vote);
+      assert.deepStrictEqual(await overflow(tv), { x: 0, y: 0 }, `${at}: a two-line prompt`);
+      assert.ok((await sizes(tv, '.vs-text'))[0].px >= height * 0.12, `${at}: a short quip is still huge under it`);
+      vote.gameState.prompt = "The worst opening act for a concert";
       await show(tv, vote);
       const [short, long] = await sizes(tv, '.vs-text');
       assert.ok(short.px >= height * 0.13, `${at}: a short quip is huge (${short.px}px)`);
