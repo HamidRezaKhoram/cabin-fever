@@ -207,7 +207,8 @@
       }
       if (s.phase === 'mg-result') {
         const r = g.result;
-        const head = r.winnerTeam ? (r.winnerTeam === 'tie' ? 'TIE!' : `${teamName(r.winnerTeam)} WINS!`) : r.rows[0] && r.rows[0].gained ? `${esc(r.rows[0].nickname)} WINS!` : 'NOBODY!';
+        const shared = r.rows[1] && r.rows[1].gained && r.rows[1].gained === r.rows[0].gained; // two or more in first place
+        const head = r.winnerTeam ? (r.winnerTeam === 'tie' ? 'TIE!' : `${teamName(r.winnerTeam)} WINS!`) : shared ? 'TIE!' : r.rows[0] && r.rows[0].gained ? `${esc(r.rows[0].nickname)} WINS!` : 'NOBODY!';
         return `${tag}<h1 class="prompt">${esc(g.miniName)}: ${head}</h1>
           ${r.answer != null ? `<p class="big-answer">${mgAnswer(g.mini, r.answer, secs)}</p>` : ''}
           ${g.mini === 'track' && r.track ? mgTrackCanvas(r.track, r.guesses, null, true) : g.mini === 'split' ? mgRope(r.answer, r.guesses, !!g.flip) : ''}
@@ -344,11 +345,11 @@
         btn.addEventListener('pointerdown', (e) => { e.preventDefault(); window.Rumpus.haptic(20); api.send({ tap: 1 }); });
       } else if (btn && kind === 'roast') {
         // No live readout while holding — that would be the clock the game takes away.
-        let t0 = 0;
+        let t0 = 0, holder = -1; // the finger that holds: a second one touching the button changes nothing
         const label = /** @type {HTMLElement} */ (root.querySelector('.mg-count'));
-        btn.addEventListener('pointerdown', (e) => { e.preventDefault(); t0 = performance.now(); btn.classList.add('holding'); btn.textContent = 'ROASTING…'; window.Rumpus.haptic(15); });
-        const release = () => {
-          if (!t0) return;
+        btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (t0) return; holder = e.pointerId; t0 = performance.now(); btn.classList.add('holding'); btn.textContent = 'ROASTING…'; window.Rumpus.haptic(15); });
+        const release = (/** @type {PointerEvent} */ e) => {
+          if (!t0 || e.pointerId !== holder) return;
           const ms = Math.round(performance.now() - t0);
           t0 = 0;
           btn.classList.remove('holding');
@@ -375,6 +376,7 @@
       if (swat) {
         const hit = new Set(/** @type {number[]} */ ((api.state.you || {}).swats || []));
         const label = /** @type {HTMLElement} */ (root.querySelector('[data-mg-swats]'));
+        label.textContent = `${hit.size} swatted`;
         /** @type {{ x: number, y: number, t: number }[]} */
         const splats = [];
         const live = () => { const t = now() - g.playStart; return (g.bugs || []).map((/** @type {any} */ b, /** @type {number} */ i) => ({ ...b, i })).filter((/** @type {any} */ b) => !hit.has(b.i) && t >= b.at && t <= b.at + b.life); };
@@ -392,7 +394,8 @@
           e.preventDefault();
           const r = swat.getBoundingClientRect();
           const px = e.clientX - r.left, py = e.clientY - r.top;
-          const best = live().find((/** @type {any} */ b) => Math.hypot((b.x / 100) * r.width - px, (b.y / 100) * r.height - py) < 44);
+          const far = (/** @type {any} */ b) => Math.hypot((b.x / 100) * r.width - px, (b.y / 100) * r.height - py);
+          const best = live().filter((/** @type {any} */ b) => far(b) < 44).sort((/** @type {any} */ a, /** @type {any} */ b) => far(a) - far(b))[0];
           if (!best) { window.Rumpus.haptic(5); return; }
           hit.add(best.i);
           splats.push({ x: px, y: py, t: 0 });
@@ -404,12 +407,15 @@
       // Dock Balance: the ring drifts on a fixed path; count the time the finger is inside it.
       const bal = /** @type {HTMLCanvasElement | null} */ (root.querySelector('[data-mg-balance]'));
       if (bal) {
-        let inside = 0, frames = 0, sent = false;
+        // Time inside out of the time the round has run: counted in frames, a phone that slept (or was
+        // reloaded) after a good second kept its 100%. A frame gap counts for 0.25 s at most.
+        let inside = 0, frames = 0, sent = false, lastT = 0;
+        const pct = () => (lastT > 0 ? Math.min(100, Math.round((100 * inside) / lastT)) : 0);
         /** @type {{ x: number, y: number } | null} */
         let finger = null;
         const label = /** @type {HTMLElement} */ (root.querySelector('[data-mg-bal]'));
         const ring = (/** @type {number} */ t) => ({ x: 0.5 + 0.32 * Math.sin((t / 1000) * g.ax + g.px), y: 0.5 + 0.32 * Math.sin((t / 1000) * g.ay + g.py) });
-        const send = () => { if (sent) return; sent = true; api.send({ balance: frames ? Math.round((100 * inside) / frames) : 0 }); };
+        const send = () => { if (sent) return; sent = true; api.send({ balance: pct() }); };
         api.onCleanup(mgCanvas(bal, (c, w, h) => {
           const t = now() - g.playStart;
           const p = ring(t);
@@ -417,18 +423,18 @@
           c.fillStyle = '#13284a'; c.fillRect(0, 0, w, h);
           const cx = p.x * w, cy = p.y * h;
           const isIn = !!finger && Math.hypot(finger.x - cx, finger.y - cy) <= R;
-          if (t >= 0 && !sent) { frames++; if (isIn) inside++; }
+          if (t >= 0 && !sent) { frames++; if (isIn) inside += Math.min(250, t - lastT); lastT = t; }
           c.strokeStyle = isIn ? '#7ed957' : '#ffd23f'; c.lineWidth = 8; c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.stroke();
           if (finger) { c.fillStyle = '#fff'; c.fillRect(finger.x - 5, finger.y - 5, 10, 10); }
-          if (frames % 10 === 0) label.textContent = `${frames ? Math.round((100 * inside) / frames) : 0}% inside`;
+          if (frames % 10 === 0) label.textContent = `${pct()}% inside`;
           // Tell the server how it's going about once a second: if the round is ended early, this counts.
-          if (!sent && frames && frames % 60 === 0) api.send({ balance: Math.round((100 * inside) / frames), partial: true });
+          if (!sent && frames && frames % 60 === 0) api.send({ balance: pct(), partial: true });
           if (g.endsAt && now() > g.endsAt - 400) send();
         }));
         const move = (/** @type {PointerEvent} */ e) => { const r = bal.getBoundingClientRect(); finger = { x: e.clientX - r.left, y: e.clientY - r.top }; };
         bal.addEventListener('pointerdown', (e) => { e.preventDefault(); bal.setPointerCapture(e.pointerId); move(e); });
         bal.addEventListener('pointermove', move);
-        bal.addEventListener('pointerup', () => { finger = null; });
+        for (const lift of ['pointerup', 'pointercancel']) bal.addEventListener(lift, () => { finger = null; });
       }
       // Canoe Sprint: only LEFT/RIGHT alternation counts.
       const sides = root.querySelectorAll('[data-mg-side]');
@@ -469,10 +475,13 @@
           const len = Number(api.state.gameState.length) || 0;
           if (seq.length >= len) return;
           seq.push(Number(b.dataset.mgColour));
-          const label = /** @type {HTMLElement | null} */ (root.querySelector('[data-mg-seq]'));
-          if (label) label.textContent = '● '.repeat(seq.length) + '○ '.repeat(Math.max(0, len - seq.length));
+          const show = () => {
+            const label = /** @type {HTMLElement | null} */ (root.querySelector('[data-mg-seq]'));
+            if (label) label.textContent = '● '.repeat(seq.length) + '○ '.repeat(Math.max(0, len - seq.length));
+          };
+          show();
           window.Rumpus.haptic(12);
-          if (seq.length === len) api.send({ seq });
+          if (seq.length === len) api.send({ seq: seq.slice() }, (/** @type {boolean} */ ok) => { if (!ok) { seq.length = 0; show(); } }); // a failed send: tap it in again
         };
         root.addEventListener('pointerdown', onTap);
         api.onCleanup(() => root.removeEventListener('pointerdown', onTap));
