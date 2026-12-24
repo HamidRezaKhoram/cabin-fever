@@ -289,6 +289,11 @@ let press = null;
 /** A press already turned into a click: the browser's own late one is dropped. */
 let pressDoneAt = 0;
 let ourClick = false;
+/** The last touch that sent something. The second half of a double tap lands on the NEXT screen, on whatever button is
+ * there now: it placed a bet nobody chose. Nobody reads a new screen this fast. */
+const DOUBLE_TAP_MS = 280;
+/** @type {{ sig: string, screen: string | null, x: number, y: number, at: number, seq: number } | null} */
+let lastTouch = null;
 /** What a button is, whatever it looks like now. @param {Element} el */
 const buttonSig = (el) => [...el.attributes].filter((a) => !LOOKS.test(a.name)).map((a) => `${a.name}=${a.value}`).join(' ');
 /** @param {string} sig */
@@ -309,8 +314,18 @@ document.addEventListener('pointerdown', (e) => {
   const btn = /** @type {HTMLButtonElement | null} */ (e.pointerType === 'touch' && e.target instanceof Element ? e.target.closest('button') : null);
   if (!btn || btn.disabled || sendPress) return; // (Send with the keyboard open has its own way, above)
   const sig = buttonSig(btn);
+  const again = lastTouch;
+  if (again && sendSeq > again.seq && (sig !== again.sig || lastScreenKey !== again.screen) && Date.now() - again.at < DOUBLE_TAP_MS && Math.hypot(e.clientX - again.x, e.clientY - again.y) < 30) { pressDoneAt = Date.now(); return; }
   press = { btn, sig, nth: sameButtons(sig).indexOf(btn), screen: lastScreenKey, id: e.pointerId, x: e.clientX, y: e.clientY, up: 0 };
 });
+// (Capture: noted before the press sends, whichever way it does.)
+/** @type {{ sig: string, screen: string | null, seq: number } | null} */
+let touching = null;
+document.addEventListener('pointerdown', (e) => {
+  const btn = e.pointerType === 'touch' && e.target instanceof Element ? e.target.closest('button') : null;
+  touching = btn ? { sig: buttonSig(btn), screen: lastScreenKey, seq: sendSeq } : null;
+}, true);
+document.addEventListener('pointerup', (e) => { if (touching) lastTouch = { ...touching, x: e.clientX, y: e.clientY, at: Date.now() }; touching = null; }, true);
 document.addEventListener('pointermove', (e) => { if (press && press.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > SEND_SLOP) press = null; }, { passive: true });
 document.addEventListener('pointercancel', (e) => { if (press && press.id === e.pointerId) press = null; }); // it became a scroll
 document.addEventListener('pointerup', (e) => {
@@ -743,7 +758,7 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
         if (you.fav != null) return `<h1>Favourite locked in ❤</h1><p>${esc(g.czarNickname)} is judging…</p>`;
         return `<h2 class="prompt">${esc(g.blackCard)}</h2><p>${esc(g.czarNickname)} is judging…</p><p>${g.favBonus === false ? 'Tap your favourite, just for fun: too few cards for a bonus.' : 'Tap your favourite: its author gets bonus points.'}</p><div class="vote-list fill">` +
           g.submissions.map((/** @type {any} */ s) => (s.mine
-            ? `<button class="vote-btn" disabled>${esc(s.text)}</button>`
+            ? `<button class="vote-btn" disabled>${esc(s.text)} <small>(yours)</small></button>`
             : `<button class="vote-btn" data-send='{"fav":${s.index}}'>❤ ${esc(s.text)}</button>`)).join('') + '</div>';
       }
       return `<h2 class="prompt">${esc(g.blackCard)}</h2><p>Pick the winner:</p><div class="vote-list fill">` +
@@ -972,7 +987,7 @@ function render() {
   // Campfire Quips asks two prompts in one phase, and a skipped question keeps the phase.
   const screenKey = [state.phase, g.round, g.step, g.chainIndex, g.subject, g.promptNumber, g.matchIndex, g.revealIndex, g.skipSeq,
     g.gameId === 'telephone' ? (you.submitted ? 'sent' : 'wait') : '',
-    typeof g.prompt === 'string' ? g.prompt : '', typeof g.question === 'string' ? g.question : ''].join('|');
+    typeof g.prompt === 'string' ? g.prompt : '', typeof g.question === 'string' ? g.question : '', typeof g.blackCard === 'string' ? g.blackCard : ''].join('|');
   const screenChanged = screenKey !== lastScreenKey;
   const htmlChanged = html !== lastHtml;
   if (screenChanged) ddOn = false;
