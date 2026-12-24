@@ -588,24 +588,27 @@ for pool_name, src in (('crush-openers', 'crush-openers.txt'), ('crush-replies',
 # with its depth set from how many Wikipedias have an article on it, calibrated on the hand-tiered
 # answers of the same category. An item's answers: [depth, name, alias…]. Wikidata never adds a
 # depth-0 answer (the obvious ones are hand-picked) and never moves a hand-tiered one.
+DD_PLAIN = str.maketrans({'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'ł': 'l', 'đ': 'd', 'ð': 'd', 'þ': 'th', 'ı': 'i'})
+DD_IRREGULAR = {'mice': 'mouse', 'geese': 'goose', 'teeth': 'tooth', 'feet': 'foot', 'men': 'man', 'women': 'woman', 'children': 'child',
+                'wives': 'wife', 'lives': 'life', 'elves': 'elf', 'emus': 'emu', 'gnus': 'gnu', 'menus': 'menu'}
+
 def dd_word(w: str) -> str:
-    """One word made singular, exactly as games/deepend.js keyOf() does."""
-    if len(w) > 4 and w.endswith('ies'):
-        return w[:-3] + 'y'
-    if len(w) > 4 and re.search(r'(ches|shes|xes|sses|oes)$', w):
-        return w[:-2]
+    """One word's match key, exactly as games/deepend.js singular() makes it."""
+    w = DD_IRREGULAR.get(w) or re.sub(r'(wol|hal|cal|shel|lea|loa|thie|scar|hoo|dwar)ves$', r'\1f', re.sub(r'(kni)ves$', r'\1fe', w))
     if len(w) > 3 and w.endswith('s') and not w.endswith('ss') and not w.endswith('us'):
-        return w[:-1]
-    return w
+        w = w[:-1]
+    if len(w) > 3 and w.endswith('ie'):
+        return w[:-2] + 'y'
+    return w[:-1] if len(w) > 3 and re.search(r'(ch|sh|x|ss|o|us)e$', w) else w
 
 def dd_key(s: str) -> str:
     """The game's match key (games/deepend.js keyOf), so two spellings the game treats as one answer are
     merged here too — plus "st." = "saint" for merging names."""
-    s = unicodedata.normalize('NFD', s)
-    s = re.sub(r'[\u0300-\u036f]', '', s).lower().replace('&', ' and ')
+    s = ''.join(c for c in unicodedata.normalize('NFD', s) if unicodedata.category(c) != 'Lm' and not unicodedata.category(c).startswith('M'))
+    s = s.lower().translate(DD_PLAIN).replace('&', ' and ')
     s = re.sub(r'\([^)]*\)', ' ', s)
     s = re.sub(r'\bst\.?\s', 'saint ', s)
-    words = [w for w in re.sub(r'[^a-z0-9 ]+', ' ', s).split() if w]
+    words = ''.join(c if unicodedata.category(c)[0] in 'LN' else ' ' for c in s).split()
     while len(words) > 1 and words[0] in ('the', 'a', 'an', 'some'):
         words.pop(0)
     return ''.join(dd_word(w) for w in words)

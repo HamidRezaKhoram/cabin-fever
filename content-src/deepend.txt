@@ -251,7 +251,7 @@ Q: Name a soup
 4: solyanka, okroshka, shchi, kharcho, tarator, sinigang, bun bo hue, ajiaco, sancocho, callaloo, ezogelin, ash reshteh, tom kha, pepperpot, rassolnik, caldo de siete mares, cioppino, ribollita, zurek, bird's nest soup
 
 Q: Name a dessert
-0: ice cream, cake, cookies, brownie, apple pie, cheesecake
+0: ice cream, cake, cookies/biscuits, brownie, apple pie, cheesecake
 1: pudding, donut, tiramisu, cupcake, chocolate mousse, crème brûlée/creme brulee, pie, jelly, sundae, macarons
 2: baklava, churros, panna cotta, gelato, pavlova, trifle, eclair, profiteroles, banana split, flan, mochi, sorbet, crumble
 3: cannoli, tarte tatin, souffle, black forest cake, sticky toffee pudding, key lime pie, baked alaska, gulab jamun, tres leches, eton mess, lamington, madeleine, strudel, clafoutis
@@ -282,7 +282,7 @@ Q: Name a currency
 0: dollar, euro, pound, yen
 1: peso, rupee, yuan/renminbi, franc, ruble/rouble, bitcoin
 2: won, real, krona, krone, lira, rand, shekel, dinar, dirham, baht, riyal
-3: zloty, forint, koruna, ringgit, rupiah, dong, naira, shilling, kwacha, leu, lev, peso, sol, rial, taka
+3: zloty/polish zloty, forint, koruna, ringgit, rupiah, dong, naira, shilling, kwacha, leu, lev, peso, sol, rial, taka
 4: lari, dram, manat, som, tenge, tugrik, kyat, kip, riel, ngultrum, pula, loti, lilangeni, ouguiya, birr, nakfa, cedi, dalasi, guarani, boliviano, colon, cordoba, lempira, quetzal, gourde, balboa, kuna, hryvnia, denar, pa'anga, tala, vatu
 
 Q: Name a martial art
@@ -620,7 +620,7 @@ Q: Name a spirit (a strong alcoholic drink)
 0: vodka, whisky/whiskey, rum, gin, tequila
 1: brandy, bourbon, scotch, cognac, sake, absinthe
 2: mezcal, sambuca, schnapps, ouzo, grappa, baileys, jagermeister, soju, cachaca, pisco
-3: armagnac, calvados, aquavit/akvavit, rakia, arak, raki, slivovitz, kirsch, poitin, baijiu, shochu, limoncello, chartreuse, palinka, horilka
+3: armagnac, calvados, aquavit/akvavit, rakia, arak, raki/turkish raki, slivovitz, kirsch, poitin, baijiu, shochu, limoncello, chartreuse, palinka, horilka
 4: chacha, singani, feni, mahua, tuba, lambanog, clairin, guaro, aguardiente, pastis, zivania, tsipouro, mastika, rakija, oghi, tej, kumis, arrack, awamori, eau de vie, genever
 
 Q: Name a slang word for being drunk

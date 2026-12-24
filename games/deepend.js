@@ -20,7 +20,7 @@
 const { BaseGame, answerText } = require('./base');
 const library = require('./library');
 const { normalize: tidy } = require('../public/answer-text.js');
-const { offChartTier } = require('./rarity');
+const { offChartTier, isWord } = require('./rarity');
 const judgeCore = require('../public/judge-core.js');
 
 const env = (/** @type {string} */ k, /** @type {number} */ d) => parseInt(process.env[k] || String(d), 10);
@@ -37,8 +37,9 @@ const TIERS = [
   { name: 'Drop-off', m: 20, pts: 450 },
   { name: 'Lake Bottom', m: 30, pts: 600 },
 ];
-/** Each question to the TV's judge gets its own number (a new game starts at round 1 again). */
-let asks = 0;
+/** Each question to the TV's judge gets its own number (a new game starts at round 1 again). It starts
+ * at the clock, not 0: after a server restart the TV page is still open and skips numbers it has seen. */
+let asks = Date.now();
 /** 🤯 "Never heard of it!" during the reveal: each one gives the answer's diver this much. */
 const WOW_PTS = 25;
 
@@ -49,15 +50,32 @@ const BUILTIN = [
   { id: 'dd-b2', q: 'Name a bird', answers: [[0, 'eagle'], [0, 'robin'], [1, 'penguin'], [2, 'loon'], [3, 'puffin'], [4, 'hoatzin'], [4, 'shoebill']] },
 ];
 
+/** Letters that don't fall apart into a plain letter + accent (ł, ø, æ…), as people type them without the special key. */
+/** @type {Record<string, string>} */
+const PLAIN = { 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'ł': 'l', 'đ': 'd', 'ð': 'd', 'þ': 'th', 'ı': 'i' };
+/** Plurals that change the word itself. */
+/** @type {Record<string, string>} */
+const IRREGULAR = { mice: 'mouse', geese: 'goose', teeth: 'tooth', feet: 'foot', men: 'man', women: 'woman', children: 'child', wives: 'wife', lives: 'life', elves: 'elf', emus: 'emu', gnus: 'gnu', menus: 'menu' };
+
+/** One word as its match key: singular, and the same whether it was written singular or plural
+ * ("cookie" = "cookies", "shoe" = "shoes", "berry" = "berries"). A key, not a spelling: "cookie" → "cooky".
+ * @param {string} word */
+function singular(word) {
+  let w = Object.hasOwn(IRREGULAR, word) ? IRREGULAR[word]
+    : word.replace(/(kni)ves$/, '$1fe').replace(/(wol|hal|cal|shel|lea|loa|thie|scar|hoo|dwar)ves$/, '$1f');
+  if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us')) w = w.slice(0, -1);
+  if (w.length > 3 && w.endsWith('ie')) return w.slice(0, -2) + 'y';
+  return w.length > 3 && /(ch|sh|x|ss|o|us)e$/.test(w) ? w.slice(0, -1) : w;
+}
+
 /** An answer as a match key: lower case, no accents or punctuation, no "the/a/an", each word singular.
+ * Letters of every script count (an answer in Persian or Greek is an answer), marks like the ʿ in "baʿal" don't.
  * @param {string} s */
 function keyOf(s) {
-  const words = String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-    .replace(/&/g, ' and ').replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  const words = String(s).normalize('NFD').replace(/[\p{M}\p{Lm}]/gu, '').toLowerCase().replace(/[ßæœøłđðþı]/g, (c) => PLAIN[c])
+    .replace(/&/g, ' and ').replace(/\([^)]*\)/g, ' ').replace(/[^\p{L}\p{N} ]+/gu, ' ').trim().split(/\s+/).filter(Boolean);
   while (words.length > 1 && ['the', 'a', 'an', 'some'].includes(words[0])) words.shift();
-  return words.map((w) => (w.length > 4 && w.endsWith('ies') ? w.slice(0, -3) + 'y'
-    : w.length > 4 && /(ches|shes|xes|sses|oes)$/.test(w) ? w.slice(0, -2)
-      : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us') ? w.slice(0, -1) : w)).join('');
+  return words.map(singular).join('');
 }
 
 /** Edit distance with a cap (stops early past it). @param {string} a @param {string} b @param {number} cap */
@@ -91,7 +109,11 @@ function chartOf(item) {
   return map;
 }
 
-/** Find an answer on a chart: exact key, else one typo (two for long words).
+/** A key without what people get wrong in a word they know: doubled letters and silent h's ("mellon", "yoghurt"). @param {string} k */
+const loose = (k) => k.replace(/h/g, '').replace(/(.)\1+/g, '$1');
+
+/** Find an answer on a chart: exact key, else one typo (two for long words). A real word is not a typo of
+ * another one: "motel" isn't "hotel", "elder" isn't "alder" (the room judges those).
  * @param {Map<string, { tier: number, name: string, n: number }>} chart @param {string} text */
 function lookup(chart, text) {
   const k = keyOf(text);
@@ -100,10 +122,11 @@ function lookup(chart, text) {
   if (hit) return hit;
   if (k.length < 5) return null;
   const cap = k.length >= 9 ? 2 : 1;
+  const real = isWord(text), sound = loose(k);
   /** @type {{ tier: number, name: string, n: number } | null} */
   let best = null, bestD = cap + 1;
   for (const [ck, v] of chart) {
-    if (ck.length < 4) continue;
+    if (ck.length < 4 || (real && loose(ck) !== sound)) continue;
     const d = distance(k, ck, cap);
     if (d < bestD || (d === bestD && best && v.tier < best.tier)) { best = v; bestD = d; }
   }
@@ -204,9 +227,16 @@ class DeepEndGame extends BaseGame {
     return true;
   }
 
+  /** Did everyone here write this answer? Then nobody is left to vote on it: the whole room says it counts. @param {string} key */
+  unanimous(key) {
+    const o = this.offChart.find((x) => x.key === key);
+    return !!o && this.playerIds().every((id) => o.by.includes(id));
+  }
+
   /** Did the room let this off-chart answer count? Most votes yes (a tie counts; no votes at all doesn't). @param {string} key */
   accepted(key) {
     if (this.robot.get(key) === 'fits') return true;
+    if (this.unanimous(key)) return true;
     const v = [...(this.judging.get(key) || new Map()).values()];
     const yes = v.filter(Boolean).length;
     return yes > 0 && yes >= v.length - yes;
@@ -290,6 +320,9 @@ class DeepEndGame extends BaseGame {
   onPlayerLeft(id) {
     this.answers.delete(id);
     for (const v of this.judging.values()) v.delete(id);
+    // Their off-chart answer leaves the vote with them (nobody has to judge an answer that won't be shown).
+    for (const o of this.offChart) o.by = o.by.filter((x) => x !== id);
+    this.offChart = this.offChart.filter((o) => o.by.length);
     if (this.phase === 'dd-answer' && this.room.players.size && this.allIn(this.answers)) this.closeAnswers();
     else if (this.phase === 'dd-judge' && this.room.players.size && this.playerIds().every((p) => this.judgedAll(p))) this.reveal();
   }
@@ -332,7 +365,7 @@ class DeepEndGame extends BaseGame {
         .map((o) => ({ key: o.key, text: o.text, vote: (this.judging.get(o.key) || new Map()).get(id) ?? null, robot: this.robot.get(o.key) || null }));
       return { gameState: c, you: { answer: mine || null, judge: votes, judged: this.judgedAll(id) } };
     }
-    const row = this.result && this.result.rows.find((/** @type {{ nickname: string }} */ r) => r.nickname === this.nick(id));
+    const row = this.result && this.result.rows.find((/** @type {{ id: string }} */ r) => r.id === id);
     const mineWows = [...this.wows].filter(([, set]) => set.has(id)).map(([who]) => who);
     return { gameState: { ...c, result: this.publicResult() }, you: { answer: mine || null, row: row || null, wowed: mineWows, playerId: id } };
   }
