@@ -145,22 +145,27 @@ function narrateIntro(gameId) {
   const rule = (RULES[gameId] || [])[0];
   if (meta) window.Rumpus.host.say(`${meta.name}! ${rule || ''}`);
 }
-/** The main prompt of a screen (question, prompt card), read once when it appears — or the game's own
- * line for it. @param {any} g @param {string | null} [line] */
-function narratePrompt(g, line = null) {
-  if (!g || (!line && isRevealPhase(state.phase))) return;
-  const text = line || g.prompt || g.question || g.blackCard || '';
-  if (!text || text === lastSpoken) return;
-  // A game's first prompt waits for the intro card (and its line) to finish; every other prompt is
-  // read the moment it's on screen (a fixed 900 ms wait made the voice trail the text).
+/** @type {number[]} */
+let voiceTimers = [];
+let voiceKey = '';
+/** @type {string | null} */
+let voiceLine = null;
+/** Say what this screen says (public/narrate.js): once when it appears, again when its line changes (the next
+ * confession, "Where will it land?"), then its timed lines. Lines of the screen before that haven't started
+ * are dropped. @param {any} st @param {string} key @param {boolean} fresh a game just started */
+function narrateScreen(st, key, fresh) {
+  const { narration, host } = window.Rumpus;
+  if (fresh) lastSpoken = ''; // the same opening line is said again in the next game
+  const text = narration.line(st, lastAwards);
+  if (key === voiceKey && text === voiceLine) return;
+  voiceKey = key; voiceLine = text;
+  voiceTimers.forEach((t) => clearTimeout(t));
+  // While the title card is up its own line is playing: the screen's line follows it.
   const wait = Math.max(0, introUntil - Date.now());
-  // The intro gives us four seconds of public, already-visible text to synthesize in the background.
-  // prepare() never plays or interrupts the intro line; say() still owns the actual start time.
-  const phase = state.phase;
-  const speak = () => { lastSpoken = text; window.Rumpus.host.say(text); };
-  // (Everyone was done before the card went away: the next screen has its own line.)
-  if (wait) { void window.Rumpus.host.prepare(text); setTimeout(() => { if (state.phase === phase) speak(); }, wait); }
-  else speak();
+  const all = [...(text ? [{ at: 0, text }] : []), ...narration.steps(st)].filter((x) => x.text !== lastSpoken);
+  if (all.length && wait + all[0].at > 0) void host.prepare(all[0].text);
+  // (40 ms: never in the same task as the screen change — one long freeze on a slow TV.)
+  voiceTimers = all.map((x) => window.setTimeout(() => { lastSpoken = x.text; host.say(x.text); }, Math.max(40, wait + x.at)));
 }
 /** When the current intro card goes away (showIntro). */
 let introUntil = 0;
@@ -1192,6 +1197,7 @@ function render() {
 
   const key = [phase, g.round || 0, g.chainIndex || 0, g.matchIndex == null ? '' : g.matchIndex, g.skipSeq || 0].join(':');
   const phaseChanged = key !== lastPhaseKey;
+  let freshGame = false;
   if (phaseChanged) {
     lastPhaseKey = key;
     // A game just started: title card + stinger, start tracking stats. ("Started" = a real game that
@@ -1199,6 +1205,7 @@ function render() {
     const isGame = inGame && g.gameId !== 'night';
     const fresh = isGame && startedGame !== g.gameId;
     startedGame = isGame ? g.gameId : null;
+    freshGame = fresh;
     if (fresh) {
       gameStats = { gameId: g.gameId, start: snapshotScores(), snaps: [] };
       leaderId = null;
@@ -1208,40 +1215,27 @@ function render() {
       // (never talk over a rhythm game).
       if (g.gameId === 'looncall') music.play(cueFor(state));
       else { music.play('intro', { then: cueFor(state) }); narrateIntro(g.gameId); }
-      // The first screen is often a question already (Fish Tales, Closest Cast…): read it once the card is gone.
-      const own = window.Rumpus.games[g.gameId];
-      narratePrompt(g, own && own.narrate ? own.narrate(state) : null);
     } else if (phase === 'gameover') {
       sfx.win(); fx.confetti(240);
-      const champ = (g.standings || [])[0];
-      if (champ && champ.score > 0) {
-        const tied = (g.standings || []).filter((/** @type {any} */ x) => x.score === champ.score).map((/** @type {any} */ x) => x.nickname);
-        window.Rumpus.host.cheer();
-        window.Rumpus.host.say(tied.length > 1 ? `It's a tie! ${tied.join(' and ')}, with ${champ.score} points!` : `${champ.nickname} wins with ${champ.score} points!`);
-      }
+      if ((g.standings || [])[0] && g.standings[0].score > 0) window.Rumpus.host.cheer();
       music.play('victory', { then: 'scoreboard' });
       lastAwards.forEach((a, i) => setTimeout(() => sfx.award(), 1000 + i * 500));
     } else {
-      // Sound and voice start one frame after the new screen: building the music cue's audio nodes and
-      // starting the narrator in the same task as the screen change made it one long freeze on a slow
+      // Sound starts one frame after the new screen: building the music cue's audio nodes
+      // in the same task as the screen change made it one long freeze on a slow
       // TV (Cottage Lab, feel-plan.md). 40 ms later is not something anyone can hear.
       const st = state;
       setTimeout(() => {
         music.setIntensity(g.multiplier === 2 ? 2 : 1);
         music.play(cueFor(st));
-        if (!line) narratePrompt(g); // a game's own line (below) already says the prompt: one voice per screen
         if (isRevealPhase(phase)) {
           window.Rumpus.host.cheer();
           if (['cg-reveal', 'mr-reveal', 'ml-reveal'].includes(phase)) sfx.drumroll();
           else sfx.reveal();
         } else if (inGame) sfx.phase();
       }, 40);
-      // Games with their own narration (spell duels, hidden roles, the dock reveal…) give Rocco a line.
       const impl = window.Rumpus.games[g.gameId];
-      const line = impl && impl.narrate ? impl.narrate(state) : null;
-      // Same public line, same 400 ms delay: spend it synthesizing, not waiting to start synthesis.
-      if (line) { void window.Rumpus.host.prepare(line); setTimeout(() => window.Rumpus.host.say(line), 400); }
-      // …and big moments: a shake (and confetti) timed to the reveal.
+      // Big moments: a shake (and confetti) timed to the reveal.
       const m = impl && impl.moment ? impl.moment(state) : null;
       if (m && m.shakeAt != null) fx.shake(m.shakeAt);
       if (m && m.confettiAt != null) setTimeout(() => fx.confetti(120), m.confettiAt);
@@ -1310,6 +1304,7 @@ function render() {
     countdown(g.endsAt, '.timer', tick); // (before the fit, as above: morph may have emptied the timer)
     if (phaseHtmlChanged) layoutStage();
   }
+  narrateScreen(state, key, freshGame); // on every update: some screens change what they say (the next confession)
   updateTimerBar(inGame ? g.endsAt : null);
   // Content attribution for sourced questions (Wikidata, Open Trivia DB, …).
   const srcEl = /** @type {HTMLElement} */ (document.getElementById('source-line'));
