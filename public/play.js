@@ -712,7 +712,7 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
     }
     case 'fib-choose':
       if (you.picked) {
-        return `<h1>Guess locked in ✓</h1><p>While you wait: 👍 the answers that made you laugh (+50 each to whoever wrote them, if it's a lie).</p><div class="vote-list fill">` +
+        return `<h1>Guess locked in ✓</h1><p>While you wait: 👍 the answers that made you laugh (+${50 * (g.multiplier || 1)} each to whoever wrote them, if it's a lie).</p><div class="vote-list fill">` +
           g.options.map((/** @type {any} */ o) => ((you.liked || []).includes(o.index)
             ? `<button class="vote-btn like-btn on" disabled>👍 ${esc(o.text)}</button>`
             : `<button class="vote-btn like-btn" data-send='{"like":${o.index}}'>${esc(o.text)}</button>`)).join('') + '</div>';
@@ -720,7 +720,7 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
       return `<h2 class="prompt">${esc(g.prompt)}</h2><p>Which one is the truth?</p><div class="vote-list fill">` +
         g.options.map((/** @type {any} */ o) => `<button class="vote-btn" data-send='{"choice":${o.index}}'>${esc(o.text)}</button>`).join('') + '</div>';
     case 'fib-reveal':
-      return `<h1>${you.foundTruth ? 'You found it! ✓' : 'Fooled ✗'}</h1><p class="prompt">The truth: ${esc(g.answer)}</p>`;
+      return `<h1>${you.foundTruth ? 'You found it! ✓' : you.picked === false ? 'No answer ⏱' : 'Fooled ✗'}</h1><p class="prompt">The truth: ${esc(g.answer)}</p>`;
     default:
       return null;
   }
