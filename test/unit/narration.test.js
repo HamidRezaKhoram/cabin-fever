@@ -260,3 +260,13 @@ test('ending the game stops him in the middle of a line, once', () => {
   t.show({ phase: 'lobby', gameState: null }, 'lobby'); t.show({ phase: 'lobby', gameState: null }, 'lobby');
   assert.strictEqual(t.stops(), 1);
 });
+
+test('the next confession lets the verdict on the last one finish', () => {
+  const t = tv();
+  const s = (/** @type {string} */ a) => scr('tt-reveal', 'twotruths', { prompt: 'x', current: { author: a, text: 'a goose', lie: true } });
+  t.show(s('Ann'), 'tt-reveal:1'); t.pass(4000); t.busy(2000);
+  t.show(s('Bob'), 'tt-reveal:1'); t.pass(1500);
+  assert.deepStrictEqual(t.texts(), ['a goose. Ann made that up!']);
+  t.pass(1000);
+  assert.deepStrictEqual(t.texts(), ['a goose. Ann made that up!', 'a goose. Bob made that up!']);
+});
