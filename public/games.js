@@ -1880,8 +1880,11 @@
     if (ref.startsWith('cfimg:')) return esc(pics.get(ref.slice(6)) || '');
     return /^data:image\//.test(ref) ? esc(ref) : '';
   };
-  /** What this phone last passed on in Message in a Bottle (shown on the waiting screen). @type {{ step: number, image?: string, text?: string } | null} */
+  /** What this phone last passed on in Message in a Bottle (shown on the waiting screen). @type {{ page: string, image?: string, text?: string } | null} */
   let telSent = null;
+  /** The answer box of one step (its key): the same step of another trip is a new box, not this one with its old draft.
+   * @param {string} form @param {{ page?: string }} g */
+  const ownPage = (form, g) => form.replace('<form class="text-form"', `<form class="text-form" data-key="${esc(g.page)}"`);
   /** @param {{ type: string, content: string | null, by: string, favs?: number }} e @param {number} i @param {number} ms */
   const entryHtml = (e, i, ms) => `
     <div class="chain-entry" style="animation-delay:${(i * ms) / 1000}s">
@@ -1938,7 +1941,7 @@
       }
       if (you.submitted) {
         // What you just passed on, so it's clear it went (a fresh pad alone looked like "my drawing was erased").
-        const mine = telSent && telSent.step === g.step ? telSent : null;
+        const mine = telSent && telSent.page === g.page ? telSent : null;
         const sent = mine ? (mine.image ? `<figure class="tel-sent"><img src="${esc(mine.image)}" alt="your drawing"><figcaption>✓ Your drawing was passed on</figcaption></figure>`
           : `<p class="prompt tel-sent">“${esc(mine.text || '')}”</p>`) : '';
         const head = `<h1>Passed it on ✓</h1>${sent}`;
@@ -1950,16 +1953,16 @@
       }
       if (g.stepType === 'write') {
         return `${roundTag(g, 'Step')}<h2>Write something to draw</h2>
-          ${textForm('e.g. ' + you.suggestion, 80)}
+          ${ownPage(textForm('e.g. ' + you.suggestion, 80), g)}
           <button class="ghost-btn" data-fill="${esc(you.suggestion)}">Use “${esc(you.suggestion)}”</button>`;
       }
       if (g.stepType === 'draw') {
         return `${roundTag(g, 'Step')}<p class="draw-prompt">Draw: <strong>${esc(g.prev && g.prev.content)}</strong> <span class="timer" data-live></span></p>
-          <div id="pad" data-live></div><button id="draw-done" class="wide">Done — pass it on</button>`;
+          <div id="pad" data-live data-key="${esc(g.page)}"></div><button id="draw-done" class="wide">Done — pass it on</button>`;
       }
       return `${roundTag(g, 'Step')}<h2>What is this?</h2>
         ${g.prev && g.prev.content ? `<img class="describe-img" src="${pic(g.prev.content)}" alt="">` : '<div class="blank-drawing">(they drew nothing!)</div>'}
-        ${textForm('Describe it…', 80)}`;
+        ${ownPage(textForm('Describe it…', 80), g)}`;
     },
     bind(root, api) {
       const fill = /** @type {HTMLElement | null} */ (root.querySelector('[data-fill]'));
@@ -1989,13 +1992,13 @@
       let sending = false;
       const sendDone = (/** @type {boolean} */ ok) => { sending = false; if (ok) submitted = true; };
       if (padEl) {
-        // Keyed by step: if the screen is rebuilt mid-drawing, the strokes come back.
-        const pad = window.Rumpus.drawPad(padEl, `tel:${g0.step}`);
+        // Keyed by step, trip and game: a screen rebuilt mid-drawing gets its strokes back, and no other drawing does.
+        const pad = window.Rumpus.drawPad(padEl, `tel:${g0.page}`);
         const submit = () => {
           const image = pad.toDataURL();
-          telSent = { step: g0.step, image };
+          telSent = { page: g0.page, image };
           sending = true;
-          api.send({ image }, sendDone);
+          api.send({ image, page: g0.page }, sendDone);
         };
         /** @type {HTMLElement} */ (root.querySelector('#draw-done')).addEventListener('click', () => {
           if (pad.isEmpty() && !confirm('Submit a blank drawing?')) return;
@@ -2009,13 +2012,13 @@
         const input = /** @type {HTMLInputElement | null} */ (root.querySelector('.text-form input'));
         const form = input && input.form;
         const written = () => (input ? window.Rumpus.answerText.normalize(input.value) : '');
-        if (form) form.addEventListener('submit', () => { if (written()) telSent = { step: g0.step, text: written() }; });
+        if (form) form.addEventListener('submit', () => { if (written()) telSent = { page: g0.page, text: written() }; });
         if (input) auto = () => {
           const text = written();
           if (submitted || sending || !text) return;
-          telSent = { step: g0.step, text };
+          telSent = { page: g0.page, text };
           sending = true;
-          api.send({ text }, sendDone);
+          api.send({ text, page: g0.page }, sendDone);
         };
       }
       // Time's up: send whatever they have so it isn't lost. Checked against the latest clock (a

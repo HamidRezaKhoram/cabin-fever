@@ -324,6 +324,7 @@ body.play { min-height: 100vh; padding-bottom: 78px; }
 .doodle-btn img { width: 100%; display: block; }
 .describe-img { width: 100%; background: #fff; margin-bottom: 8px; box-shadow: 0 0 0 3px var(--edge); }
 .draw-prompt { font-size: 24px; margin: 0 0 8px; }
+.chain-text, .draw-prompt, .tel-sent { overflow-wrap: anywhere; } /* "hahahahaha…": 80 letters without a space */
 .draw-canvas { width: 100%; aspect-ratio: 1; /* phone only */ background: #fff; touch-action: none; display: block; box-shadow: 0 0 0 4px var(--edge); image-rendering: auto; }
 .draw-tools { margin: 10px 0; }
 .swatches { display: flex; gap: 6px; flex-wrap: wrap; }
