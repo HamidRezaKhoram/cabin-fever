@@ -650,13 +650,13 @@
       const r = g.result;
       const max = r.tally.length ? r.tally[0].votes : 1;
       return `${roundTag(g)}<h1 class="prompt">${esc(g.prompt)}</h1>
-        <div class="bars">${r.tally.map((/** @type {any} */ t, /** @type {any} */ i) => `
+        <div class="bars ${r.tally.length >= 6 ? 'bars-many' : ''}">${r.tally.map((/** @type {any} */ t, /** @type {any} */ i) => `
           <div class="bar-row ${(r.topIds || []).includes(t.id) ? 'winner' : ''}" style="animation-delay:${(r.tally.length - 1 - i) * 0.6}s">
             <span class="bar-label">${av(t.nickname, 'avatar')} ${esc(t.nickname)}</span>
             <span class="bar" style="width:${(t.votes / max) * 100}%"></span>
             <span class="bar-n">${t.votes}</span>
           </div>`).join('')}</div>
-        ${r.winners.length ? `<p class="big-sub winner-line">The group has spoken: ${r.winners.map((/** @type {any} */ n) => av(n, 'avatar big bob') + ' ' + esc(n)).join(' & ')}!</p>` : '<p>No votes. Cowards.</p>'}
+        ${r.winners.length ? `<p class="big-sub winner-line">The group has spoken: ${r.winners.map((/** @type {any} */ n) => av(n, 'avatar big bob') + ' ' + esc(n)).join(' & ')}!</p>` : r.tally.length ? '<p class="big-sub">No two of you agree!</p>' : '<p>No votes. Cowards.</p>'}
         ${scoredList(r.gained)}`;
     },
     player(s) {
@@ -667,7 +667,7 @@
           g.targets.map((/** @type {any} */ t) => sendBtn({ target: t.id }, av(t.nickname) + ' ' + esc(t.nickname) + (t.id === you.playerId ? ' (you)' : ''))).join('') +
           '</div>';
       }
-      return `<h1>${you.withCrowd ? `With the crowd! +${you.gained || 100}` : you.picked ? 'Against the grain ✗' : 'No vote'}</h1>
+      return `<h1>${you.withCrowd ? `With the crowd! +${you.gained || 100}` : you.picked ? (g.result.winners.length ? 'Against the grain ✗' : 'No two of you agree!') : 'No vote'}</h1>
         <p class="prompt">${g.result.winners.map(esc).join(' & ') || '—'}</p>`;
     },
   });

@@ -464,6 +464,9 @@ body.host .clue-list .clue { font-size: 1em; line-height: 1.1; }
 body.host .clue-list li { padding: 2vh 1.4vw; }
 body.host .bar-row { font-size: max(22px, 3.6vh); grid-template-columns: minmax(180px, 26vw) 1fr auto; }
 body.host .bar { height: 4vh; }
+/* A full room's votes: two columns (one column of 11 ran off a 720p TV, shrunk to unreadable). */
+body.host .bars-many { display: grid; grid-template-columns: 1fr 1fr; column-gap: 3vw; max-width: none; }
+body.host .bars-many .bar-row { grid-template-columns: minmax(180px, 22vw) 1fr auto; }
 body.host .cat-card div { font-size: max(14px, 2.4vh); padding: 6vh 2vw; }
 body.host .chain-entry { width: min(30vw, 34vh); }
 body.host .vs-card .vs-text { overflow-wrap: anywhere; text-align: center; }
