@@ -1100,9 +1100,9 @@
         });
       };
       // Before play.js sees the tap: a double tap on one emoji answered the next note too, and one on a
-      // person sent them the line that came up under the finger.
+      // person sent them the line that came up under the finger, or hit "← change" and closed the page again.
       const onDouble = (/** @type {Event} */ e) => {
-        if (Date.now() - crShown < CR_DOUBLE_MS && window.Rumpus.hit(e.target, '.crush-card, .crush-emo, .crush-replies [data-send]')) e.stopPropagation();
+        if (Date.now() - crShown < CR_DOUBLE_MS && window.Rumpus.hit(e.target, '.crush-card, [data-cr-to=""], .crush-emo, .crush-replies [data-send]')) e.stopPropagation();
       };
       const onClick = (/** @type {Event} */ e) => {
         if (crSending) return;

@@ -1436,6 +1436,7 @@ body.host .dd-note { font-size: calc(max(28px, 2.6vh) / var(--unzoom75, 1)); }
 .dd-after { animation: pop-in 0.4s steps(12) both; }
 .dd-mine { margin: 8px 0; }
 .dd-vote { margin: 12px 0; }
+.dd-vote .said, .dd-vote .hint { margin: 0 0 4px; }
 .dd-vote .vote-btn[aria-pressed="true"] { background: var(--accent); color: var(--edge); }
 
 /* ---------- Loon Call note highway: notes come towards the hit line (phone: falling; TV: sliding in) ---------- */

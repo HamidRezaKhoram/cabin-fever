@@ -180,6 +180,8 @@ test('phone: a double tap on a person doesn\'t send them the line that comes up 
   p.click(BEN);
   p.clock.now += 180; p.click(LINE);
   assert.deepStrictEqual(p.sent, []);
+  p.click({ is: '[data-cr-to=""]', dataset: { crTo: '' } });
+  assert.match(p.html(), /crush-to-line/, 'nor does it hit "← change" and close the page it just opened');
   p.clock.now += 400; p.click(LINE);
   assert.strictEqual(p.sent.length, 1, 'a line tapped on purpose goes');
 });
