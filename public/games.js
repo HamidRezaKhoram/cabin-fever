@@ -953,7 +953,7 @@
     player(s) {
       const g = s.gameState, you = s.you;
       /** @typedef {{ id: string, nickname: string }} Target */
-      const key = `${g.evening}|${s.phase}`;
+      const key = `${g.evening}|${s.phase}|${you.cards.join('|')}`; // (the cards: a game started again is a new evening 1)
       if (key !== crKey) { crKey = key; crTo = null; crLast = null; }
       const sentLine = crLast ? `<p class="crush-sent" role="status">✓ Note sent to <b>${esc(crLast)}</b></p>` : '';
       if (s.phase === 'cr-mingle') {
