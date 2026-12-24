@@ -704,6 +704,7 @@
           ${count(g.judgedCount, g.totalPlayers, 'herd calls in')}${waitingRow(g.waitingOn, 'deciding')}`;
       }
       return `${roundTag(g)}<h1 class="prompt">${esc(g.prompt)}</h1>
+        ${g.result.groups.length ? '' : '<p class="big-sub">No answers this time. The herd is asleep.</p>'}
         <ol class="answers results suspense">${g.result.groups.map((/** @type {any} */ gr, /** @type {any} */ i, /** @type {any} */ all) => `
           <li class="${gr.top ? 'winner' : ''}${gr.herd ? ' herd' : ''}" style="animation-delay:${(all.length - 1 - i) * 0.5}s">${gr.herd ? '🐑 ' : ''}${esc(gr.label)}
             <span class="votes">×${gr.count}</span>
@@ -716,7 +717,7 @@
       if (s.phase === 'mr-answer') {
         if (you.submitted && you.bet == null) {
           return `<p class="prompt">“${esc(you.answer)}”</p><h2>How many others will say the same?</h2>
-            <p>Call it exactly for bonus points (+${150} · “nobody” +50).</p><div class="bet-row">` +
+            <p>Call it exactly for bonus points (+${150 * (g.multiplier || 1)} · “nobody” +${50 * (g.multiplier || 1)}).</p><div class="bet-row">` +
             Array.from({ length: g.maxBet + 1 }, (_, n) => sendBtn({ bet: n }, String(n), 'vote-btn bet-btn')).join('') + '</div>';
         }
         if (you.submitted) return waiting('Answer + bet locked', `You bet ${you.bet} will match you. Waiting for the others…`);
@@ -731,8 +732,9 @@
           <div class="vote-list fill herd-pick">${answers.map((a, i) => `<button type="button" class="vote-btn herd-opt" data-herd="${i}" aria-pressed="false">${esc(a)}${i === you.mine ? ' <small>(yours)</small>' : ''}</button>`).join('')}</div>
           <button class="wide herd-lock" data-send='{"herd":[]}' disabled>Lock in my herd call</button>`;
       }
+      if (!you.answer) return '<h1>No answer ⏱</h1>'; // (or joined during the reveal)
       return `<h1>${you.matched ? `Matched ${you.matched} other${you.matched === 1 ? '' : 's'}!` : 'All alone ✗'}</h1>
-        <p class="prompt">${esc(you.answer || '(no answer)')}</p>
+        <p class="prompt">${esc(you.answer)}</p>
         ${you.bet != null ? `<p>${you.bet === you.matched ? '🎯 Your bet was spot on!' : `You bet ${you.bet}.`}</p>` : ''}`;
     },
   });
