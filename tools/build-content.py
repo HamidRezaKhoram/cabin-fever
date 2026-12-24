@@ -399,6 +399,8 @@ for key, (tpl, unit, scale) in WD_TEMPLATES.items():
         if v is None or v <= 0:
             continue
         label = r['label'][:-6] if key == 'river_length' and r['label'].endswith(' River') else r['label']
+        if key == 'river_length' and label.startswith('River '):
+            label = label[6:]  # "the River Thames river"
         ans = round(v * scale, 1) if scale != 1 else round(v)
         closest.append({'q': tpl.format(label), 'answer': ans, 'unit': unit, 'a': False, 'src': wd_src(r)})
 for r in wd.get('birth_name', []):
@@ -520,6 +522,45 @@ for slug, by_country in owid.items():
         closest.append({'q': tpl.format(c=name, y=owid_row['year']), 'answer': fmt(float(owid_row['value'])), 'unit': unit, 'a': False, 'src': 'Our World in Data (CC BY 4.0)'})
 
 closest = [c for c in closest if not OBVIOUS.search(c['q'])]
+# Wrong at the source (Wikidata heights in feet or of the top floor, Open Trivia DB slips): the right
+# number, or None = left out (no single answer, or a hand-written question already asks the same fact).
+CLOSEST_FIX: dict[str, float | None] = {
+    'How tall is Taipei 101, in metres?': 508,
+    'How tall is Petronas Towers, in metres?': 452,
+    'How tall is Trump Tower, in metres?': 202,
+    'How tall is Chrysler Building, in metres?': 319,
+    'How tall is Zifeng Tower, in metres?': 450,
+    'How many chromosomes are in your body cells?': 46,
+    'How tall is Empire State Building, in metres?': None,
+    'How tall is Burj Khalifa, in metres?': None,
+    'How tall is Mount Logan, in metres?': None,
+    'How long is the Nile river, in km?': None,
+    'How many sovereign states are members of the United Nations?': None,
+    'About how many countries are there in the world?': None,
+    'When was the first official international game played?': None,
+    'What is the population of Kuala Lumpur, in millions (roughly)?': None,
+    'How many planets are there in the Solar System?': None,
+    'How many timezones does Russia have?': None,
+    'How many time zones are in Russia?': None,
+    'In which year did the First World War begin?': None,
+    'What year did World War I begin?': None,
+    'What year did World War II end?': None,
+    'What year did the Titanic sink?': None,
+    'In what year did Neil Armstrong and Buzz Aldrin land on the moon?': None,
+    'How many bones are in the human body?': None,
+    'How many dots are on a single die?': None,
+    'How many states are in Australia?': None,
+    'How many spaces are there on a standard Monopoly board?': None,
+    'How many degrees Fahrenheit is 100 degrees Celsius?': None,
+    'When did the website "Facebook" launch?': None,
+    'In what year did Canada stop producing the penny?': None,
+    'In what year did the nuclear power plant in Chernobyl melt down?': None,
+    'In what year did the film "Star Wars: Episode IV – A New Hope" come out?': None,
+}
+for miss in set(CLOSEST_FIX) - {c['q'] for c in closest}:
+    print(f'closest: CLOSEST_FIX has no question "{miss}"')
+closest = [{**c, 'answer': CLOSEST_FIX.get(c['q'], c['answer'])} for c in closest]
+closest = [c for c in closest if c['answer'] is not None]
 write('closest', dedupe(closest, lambda x: x['q']))
 
 # ----------------------------------------------------------------- Campfire Consensus

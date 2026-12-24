@@ -749,10 +749,12 @@
           <p class="big-sub">Enter a number on your phones! ${T}</p>${count(g.submittedCount, g.totalPlayers, 'guesses in')}`;
       }
       const r = g.result;
+      // Last to first, 0.6 s apart — closer together in a big group, so the winner isn't shown just as the screen ends.
+      const step = Math.min(0.6, 3 / Math.max(1, r.list.length - 1));
       return `${roundTag(g)}<h1 class="prompt">${esc(g.question)}</h1>
         <p class="big-answer">${fmt(r.answer)} ${esc(r.unit)}</p>
         <ol class="answers results suspense${r.list.length > 5 ? ' two-col' : ''}">${r.list.map((/** @type {any} */ e, /** @type {any} */ i) => `
-          <li class="${e.rank === 0 ? 'winner' : ''}" style="animation-delay:${(r.list.length - 1 - i) * 0.6 + 0.8}s">${av(e.nickname)} ${esc(e.nickname)}: ${fmt(e.guess)}${e.exact ? ' <span class="sweep">BULLSEYE!</span>' : ''}${e.double ? ' <span class="streak">🎲</span>' : ''}
+          <li class="${e.rank === 0 ? 'winner' : ''}" style="animation-delay:${+((r.list.length - 1 - i) * step + 0.8).toFixed(2)}s">${av(e.nickname)} ${esc(e.nickname)}: ${fmt(e.guess)}${e.exact ? ' <span class="sweep">BULLSEYE!</span>' : ''}${e.double ? ' <span class="streak">🎲</span>' : ''}
             <span class="byline">(off by ${fmt(+e.off.toFixed(3))})</span>
             ${e.gained ? `<span class="votes">${signed(e.gained)}</span>` : ''}</li>`).join('')}</ol>`;
     },
@@ -763,15 +765,26 @@
         return `${roundTag(g)}<h2 class="prompt">${esc(g.question)}</h2>
           ${you.canDouble ? `<button type="button" class="ghost-btn dd-toggle" data-dd aria-pressed="false">🎲 Double Down? ×2 if you finish in the top half · −${you.doubleRisk || 200} if not (once per game)</button>` : ''}
           <form class="number-form">
-            <input name="number" type="text" inputmode="decimal" pattern="-?[0-9.,]+" autocomplete="off"
+            <input name="number" type="text" inputmode="decimal" pattern="[\\-+\u2212]?[0-9.,'\u2019\\s]+" autocomplete="off"
               placeholder="Your guess${g.unit ? ' (' + esc(g.unit) + ')' : ''}" required>
             <button type="submit">Lock it in</button>
+            ${g.signed ? '<button type="button" class="ghost-btn" data-cg-sign aria-label="Above or below zero">+ / −</button>' : ''}
           </form>`;
       }
       const m = you.mine;
       return `<h1>${m ? (m.rank === 0 ? 'Closest! 🎯' : `#${m.rank + 1}`) : 'No guess'}</h1>
         <p class="prompt">Answer: ${fmt(g.result.answer)} ${esc(g.result.unit)}</p>
         ${m ? `<p>You said ${fmt(m.guess)}${m.gained ? ` — ${signed(m.gained)}` : ''}</p>` : ''}`;
+    },
+    bind(root) {
+      const sign = /** @type {HTMLElement | null} */ (root.querySelector('[data-cg-sign]'));
+      const input = /** @type {HTMLInputElement | null} */ (root.querySelector('.number-form input'));
+      if (!sign || !input) return;
+      sign.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the keyboard open
+      sign.addEventListener('click', () => {
+        input.value = /^\s*[-\u2212]/.test(input.value) ? input.value.replace(/^\s*[-\u2212]/, '') : '-' + input.value.replace(/^\s*\+/, '');
+        input.focus({ preventScroll: true });
+      });
     },
   });
 
