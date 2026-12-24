@@ -1025,7 +1025,7 @@ function render() {
     gameView.textContent = '';
     gameView.appendChild(parsed);
     if (!sameScreen) { gameView.classList.remove('enter'); void gameView.offsetWidth; gameView.classList.add('enter'); }
-    const needsInput = gameView.querySelector('form, [data-send], [data-st-pick], [data-st-card], #pad');
+    const needsInput = gameView.querySelector('form, [data-send], [data-tt], [data-st-pick], [data-st-card], #pad');
     // Buzz when it's your turn — only after the player has touched the page (browsers block it otherwise).
     const active = !navigator.userActivation || navigator.userActivation.hasBeenActive;
     if (!sameScreen && needsInput && lastHtml !== null && navigator.vibrate && active) navigator.vibrate(60);
@@ -1253,7 +1253,7 @@ function renderStatus() {
   if (!state || !me || ended) { statusLine.hidden = true; return; }
   const g = state.gameState || {};
   const ph = String(state.phase || '');
-  const myTurn = !!gameView.querySelector('form, [data-send]:not(:disabled), [data-herd], [data-st-pick], [data-st-card], #pad, canvas[data-touch], .pad-zone');
+  const myTurn = !!gameView.querySelector('form, [data-send]:not(:disabled), [data-tt], [data-herd], [data-st-pick], [data-st-card], #pad, canvas[data-touch], .pad-zone');
   const now = window.Rumpus.time.now();
   const late = g.endsAt && g.endsAt < now - 600;
   let text = '';
@@ -1300,7 +1300,7 @@ const PACE = {
 function renderPace() {
   const pc = state && state.pace;
   if (!pc || !pc.allowed || !pc.allowed.length || ended) { paceBar.hidden = true; return; }
-  const answering = !!gameView.querySelector('form, [data-send]:not(.like-btn), [data-st-pick], [data-st-card], #pad');
+  const answering = !!gameView.querySelector('form, [data-send]:not(.like-btn), [data-tt], [data-st-pick], [data-st-card], #pad');
   const show = pc.allowed.filter((/** @type {any} */ k) => (k === 'skipq' ? answering : k === 'hurry' ? !answering : true));
   if (!show.length) { paceBar.hidden = true; return; }
   const mine = (state.you && state.you.paceVotes) || [];

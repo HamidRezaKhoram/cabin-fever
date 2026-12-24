@@ -892,7 +892,7 @@ body.host.in-game #stage { overflow: hidden; }
 .crush-sent { color: var(--accent); margin: 0 0 8px; }
 .crush-person small { font-size: calc(15px * var(--phone-scale, 1)); color: var(--accent); }
 .crush-open { margin: 10px 0; }
-.crush-emoji { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 8px 0; }
+.crush-emoji { display: grid; grid-template-columns: repeat(auto-fit, minmax(48px, 1fr)); gap: 6px; margin: 8px 0; }
 .crush-emo { font-size: 28px; padding: 8px 0; min-height: 52px; }
 .crush-reply-form, .crush-form { display: flex; gap: 8px; margin-top: 10px; }
 .crush-reply-form input, .crush-form input { flex: 1; min-width: 0; }
