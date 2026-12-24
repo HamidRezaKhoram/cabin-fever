@@ -135,6 +135,17 @@ test('nobody voted: the TV says so, and a phone reads "No vote"', () => play(3, 
   assert.match(ui.player(phoneState(game, 'p0')), /<h1>No vote<\/h1>/);
 }));
 
+test('a full room\'s votes take two columns on the TV (one column of 11 ran off a 720p screen); a few keep one', () => play(12, ({ game, vote }) => {
+  const { ui } = client();
+  for (let i = 0; i < 12; i++) vote('p' + i, 'p' + (i % 6));
+  assert.match(ui.host(tvState(game)), /class="bars bars-many"/);
+  game.nextRound();
+  for (let i = 0; i < 12; i++) vote('p' + i, 'p' + (i % 5));
+  assert.doesNotMatch(ui.host(tvState(game)), /bars-many/);
+  const css = fs.readFileSync(path.join(ROOT, 'public/style.css'), 'utf8');
+  assert.match(css, /body\.host \.bars-many \{ display: grid; grid-template-columns: 1fr 1fr;/);
+}));
+
 test('French: the winner line and the ×2 / ×3 gains are translated, not only +100', () => play(3, ({ game, vote }) => {
   const { ui, tr } = client();
   for (const round of [1, 4, 5]) {

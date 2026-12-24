@@ -650,7 +650,7 @@
       const r = g.result;
       const max = r.tally.length ? r.tally[0].votes : 1;
       return `${roundTag(g)}<h1 class="prompt">${esc(g.prompt)}</h1>
-        <div class="bars">${r.tally.map((/** @type {any} */ t, /** @type {any} */ i) => `
+        <div class="bars ${r.tally.length >= 6 ? 'bars-many' : ''}">${r.tally.map((/** @type {any} */ t, /** @type {any} */ i) => `
           <div class="bar-row ${(r.topIds || []).includes(t.id) ? 'winner' : ''}" style="animation-delay:${(r.tally.length - 1 - i) * 0.6}s">
             <span class="bar-label">${av(t.nickname, 'avatar')} ${esc(t.nickname)}</span>
             <span class="bar" style="width:${(t.votes / max) * 100}%"></span>
