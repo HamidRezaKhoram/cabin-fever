@@ -31,17 +31,38 @@ const TRUTH_POINTS = 1000; // for finding the real answer
 const FOOL_POINTS = 500;   // per player your lie fools
 const LIKE_POINTS = 50;    // per 👍 on your lie (players like funny lies while waiting for the rest)
 
+/** The answer style without Latin accents. @param {unknown} s */
+function unaccented(s) {
+  return tidy(String(s).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFKC'));
+}
+
 // Loose match so a lie that's really the truth (or two identical lies) collapse
 // together regardless of casing / surrounding whitespace / trailing period.
 /** What a lie "says", for comparing it with the truth and with other lies: letters and digits only,
  * no spaces and no Latin accents ("pele" is Pelé). Text that only looks different ("New  York", a
  * zero-width space, full-width letters) slipped past a trim-and-lowercase check (a cheat: the liar
- * picks the real one, everyone else may pick the fake). Falls back to the plain text when nothing is left.
+ * picks the real one, everyone else may pick the fake). A leading article (or the "to" of a verb) says
+ * nothing either: "moon" is "the moon". Falls back to the plain text when nothing is left.
  * @param {unknown} s */
 function normalize(s) {
-  const plain = tidy(String(s).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFKC'));
+  const plain = unaccented(s).replace(/^(?:the|an?|to) (?=.)/, '');
   const core = plain.replace(/[^\p{L}\p{N}]+/gu, '');
   return core || plain.replace(/\s+/g, ' ').trim();
+}
+
+const NUMBERS = 'zero one two three four five six seven eight nine ten eleven twelve'.split(' ');
+
+/** Is this lie the truth in other clothes? Besides what `normalize` ignores: the words in another order
+ * ("blue and red"), a plural, a small number in words. @param {string} lie @param {string} truth */
+function saysTheTruth(lie, truth) {
+  const solid = (/** @type {string} */ s) => unaccented(s).replace(/ /g, '');
+  const words = (/** @type {string} */ s) => {
+    const all = unaccented(s).split(' ');
+    const said = all.filter((w) => !/^(?:the|an?|to|and)$/.test(w));
+    return (said.length ? said : all).map((w) => (NUMBERS.includes(w) ? String(NUMBERS.indexOf(w)) : w.replace(/^(\p{L}{3,}[^s\P{L}])s$/u, '$1')))
+      .sort().join(' ');
+  };
+  return normalize(lie) === normalize(truth) || solid(lie) === solid(truth) || words(lie) === words(truth);
 }
 
 /** @typedef {{ text: string, authorIds: Set<string>, isTruth: boolean, index: number }} Option */
@@ -123,7 +144,7 @@ class FibbageGame extends BaseGame {
       const text = answerText(payload.text, 120);
       if (!text) return false;
       if (this.bluffs.has(playerId)) return; // one lie each
-      if (normalize(text) === normalize(this.answer)) {
+      if (saysTheTruth(text, this.answer)) {
         // They stumbled onto the real answer — reject it and nudge them. But probing ("Audi? Toyota?")
         // mustn't pay: once you've hit the truth here, finding it in the vote scores nothing this round.
         this.collided.add(playerId);
@@ -295,7 +316,7 @@ class FibbageGame extends BaseGame {
           ...base,
           prompt: this.prompt,
           options: this.options.map((o) => ({ index: o.index, text: o.text })),
-          pickedCount: this.picks.size,
+          pickedCount: this.playerIds().filter((id) => this.picks.has(id)).length, // (not who left)
           totalPlayers: this.room.players.size,
         };
       case 'fib-reveal':
@@ -339,7 +360,7 @@ class FibbageGame extends BaseGame {
         const foundTruth = myPick !== undefined && !!this.options[myPick] && this.options[myPick].isTruth;
         return {
           gameState: { ...base, prompt: this.prompt, answer: this.answer, result: this.roundResult },
-          you: { foundTruth },
+          you: { foundTruth, picked: myPick !== undefined },
         };
       }
       case 'gameover':

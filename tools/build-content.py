@@ -472,6 +472,12 @@ for fact in fib:
 # A definition that lost its end, or kept wiki markup ("20px&", "[...]"), gives itself away.
 fib = [x for x in fib if x['answer'] and not (x['cat'] == 'Curious words' and re.search(r'\s$|px&|\[', str(x['answer'])))]
 
+def gives_away(q: str, answer: str) -> bool:
+    """The answer stands in the question ("Emma Woodhouse, handsome…" is called Emma)."""
+    said, truth = (' ' + re.sub(r'[\W_]+', ' ', s.lower()).strip() + ' ' for s in (q, answer))
+    return truth in said
+fib = [x for x in fib if not gives_away(str(x['q']), str(x['answer']))]
+
 write('fibbage', dedupe(fib, lambda x: x['q']))
 
 for c in closest:
