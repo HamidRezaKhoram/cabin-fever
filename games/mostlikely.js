@@ -80,20 +80,33 @@ class MostLikelyGame extends BaseGame {
     this.push();
   }
 
+  /** Is this player's vote in, for someone who can still be picked? Someone can turn 🙈 shy (or stop being
+   * votable because a newcomer joined, see targetIds) after a vote for them: that vote no longer counts and
+   * its voter gets the ballot back. @param {string} id */
+  hasVoted(id) {
+    const t = this.votes.get(id);
+    return t !== undefined && this.targetable(t);
+  }
+
+  everyoneVoted() {
+    return this.allIn({ has: (id) => this.hasVoted(id) });
+  }
+
   /** @param {string} id @param {Record<string, any>} payload @returns {boolean | void} `false` = turned down */
   handleSubmit(id, payload) {
-    if (this.phase !== 'ml-vote' || this.votes.has(id)) return;
+    if (this.phase !== 'ml-vote' || this.hasVoted(id)) return;
     // A player id is a string: String() of a crafted object ({toString: 1}) threw, and the TV showed
     // "Something went wrong" for as long as a phone kept sending it.
     const target = payload.target;
     if (typeof target !== 'string' || !this.targetable(target)) return false;
     this.votes.set(id, target);
-    if (this.allIn(this.votes)) this.reveal();
+    if (this.everyoneVoted()) this.reveal();
     else this.push();
   }
 
   reveal() {
     if (this.phase !== 'ml-vote') return;
+    this.votes = new Map([...this.votes].filter(([v]) => this.hasVoted(v)));
     /** @type {Map<string, number>} */
     const tally = new Map();
     for (const t of this.votes.values()) tally.set(t, (tally.get(t) || 0) + 1);
@@ -132,7 +145,7 @@ class MostLikelyGame extends BaseGame {
     for (const [v, t] of this.votes) {
       if (v === id || t === id) { this.votes.delete(v); if (v !== id) freed = true; }
     }
-    if (this.room.players.size && this.allIn(this.votes)) this.reveal();
+    if (this.room.players.size && this.everyoneVoted()) this.reveal();
     else if (freed) this.push(); // their pick left: those phones get the ballot back to vote again
   }
 
@@ -142,7 +155,7 @@ class MostLikelyGame extends BaseGame {
 
   hostView() {
     if (this.phase === 'ml-vote') {
-      return { prompt: this.prompt, votedCount: this.votes.size, totalPlayers: this.room.players.size };
+      return { prompt: this.prompt, votedCount: this.playerIds().filter((id) => this.hasVoted(id)).length, totalPlayers: this.room.players.size };
     }
     return { prompt: this.prompt, result: this.result };
   }
@@ -150,7 +163,7 @@ class MostLikelyGame extends BaseGame {
   /** @param {string} id */
   playerOnly(id) {
     if (this.phase === 'ml-vote') {
-      return { gameState: { prompt: this.prompt, targets: this.targets() }, you: { voted: this.votes.has(id) } };
+      return { gameState: { prompt: this.prompt, targets: this.targets() }, you: { voted: this.hasVoted(id) } };
     }
     const mine = this.votes.get(id);
     return {

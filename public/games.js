@@ -656,7 +656,7 @@
             <span class="bar" style="width:${(t.votes / max) * 100}%"></span>
             <span class="bar-n">${t.votes}</span>
           </div>`).join('')}</div>
-        ${r.winners.length ? `<p class="big-sub winner-line">The group has spoken: ${r.winners.map((/** @type {any} */ n) => av(n, 'avatar big bob') + ' ' + esc(n)).join(' & ')}!</p>` : '<p>No votes. Cowards.</p>'}
+        ${r.winners.length ? `<p class="big-sub winner-line">The group has spoken: ${r.winners.map((/** @type {any} */ n) => av(n, 'avatar big bob') + ' ' + esc(n)).join(' & ')}!</p>` : r.tally.length ? '<p class="big-sub">No two of you agree!</p>' : '<p>No votes. Cowards.</p>'}
         ${scoredList(r.gained)}`;
     },
     player(s) {
@@ -667,7 +667,7 @@
           g.targets.map((/** @type {any} */ t) => sendBtn({ target: t.id }, av(t.nickname) + ' ' + esc(t.nickname) + (t.id === you.playerId ? ' (you)' : ''))).join('') +
           '</div>';
       }
-      return `<h1>${you.withCrowd ? `With the crowd! +${you.gained || 100}` : you.picked ? 'Against the grain ✗' : 'No vote'}</h1>
+      return `<h1>${you.withCrowd ? `With the crowd! +${you.gained || 100}` : you.picked ? (g.result.winners.length ? 'Against the grain ✗' : 'No two of you agree!') : 'No vote'}</h1>
         <p class="prompt">${g.result.winners.map(esc).join(' & ') || '—'}</p>`;
     },
   });
