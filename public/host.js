@@ -161,7 +161,8 @@ function narrateScreen(st, key, fresh) {
   if (fresh) lastSpoken = ''; // the same opening line is said again in the next game
   const text = narration.line(st, lastAwards);
   if (key === voiceKey && text === voiceLine) return;
-  if (key !== voiceKey && st.phase === 'lobby') host.stop(); // the game was ended: he doesn't go on over the menu
+  const same = key === voiceKey; // the next confession, on the screen that showed the last one
+  if (!same && st.phase === 'lobby') host.stop(); // the game was ended: he doesn't go on over the menu
   voiceKey = key; voiceLine = text;
   voiceTimers.forEach((t) => clearTimeout(t));
   const run = ++voiceRun;
@@ -176,7 +177,7 @@ function narrateScreen(st, key, fresh) {
     if (Date.now() < until && host.speaking()) { setTimeout(() => speak(t, until), 100); return; }
     lastSpoken = t; host.say(t);
   };
-  voiceTimers = all.map((x) => window.setTimeout(() => speak(x.text, wait || x.at ? Date.now() + FINISH_MS : 0), Math.max(40, wait + x.at)));
+  voiceTimers = all.map((x) => window.setTimeout(() => speak(x.text, wait || x.at || same ? Date.now() + FINISH_MS : 0), Math.max(40, wait + x.at)));
 }
 /** When the current intro card goes away (showIntro). */
 let introUntil = 0;

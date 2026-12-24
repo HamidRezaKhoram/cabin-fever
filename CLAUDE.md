@@ -150,6 +150,13 @@ testing tools: `docs/design/testing-and-bots.md`. The short version:
   while the model still loads (2.5 s), is read by the classic voice — never dropped. The first screen's prompt is
   read when the title card leaves (`narratePrompt`); a game's `narrate` line replaces the prompt. The worker
   reports jobs it drops for newer ones (`{dropped}`), and preparation never replaces waiting speech.
+- **The classic voice is ours on the website too** (`public/robot-worker.js`, espeak-ng in WebAssembly, built into
+  `robot/` and saved with the game's files): `speechSynthesis` is only the last resort, because many browsers have no
+  voices and fail in silence. A later part that never comes is finished by it (`finishClassic`); a slow spell rests
+  the natural voice for a minute (`tooSlow`); a model that failed to load is retried. A new line on the *same* screen
+  lets the last one finish (`FINISH_MS`), a new screen interrupts, ending the game stops him (`host.stop()`).
+  **`test/ui/voice.js` plays every game and measures the sound of every line** (meter: `test/ui/heard.js`, on the
+  audio thread; `VOICE_GAMES=a,b`, `NATURAL=1` with a build that has `tts/`). Run it after touching the narrator.
 - **Browser build links** (`web/net.js`): 2 s heartbeat; silent 7 s = asleep; the TV keeps a phone's
   WebRTC link 45 s so a short nap resumes without the broker (`net:resync`). JSON serialization.
 - **Offline after first load** (`web/offline.js` + `sw-template.js`): the TV shows a progress bar
@@ -166,6 +173,10 @@ testing tools: `docs/design/testing-and-bots.md`. The short version:
   typed — a morph left new buttons without their bind() listeners (taps that did nothing). Prefer listeners
   delegated on `root` (removed in `onCleanup`). Drawing pads are `data-live` (morph leaves them alone) and
   `drawPad(host, key)` keeps strokes across a rebuild.
+- **A press belongs to the button it began on** (`press` in `play.js`): the click goes there even if the screen moved or
+  was redrawn under the finger, up to 24 px of roll counts, a scroll or a press begun on the last question never
+  answers. An answer whose confirmation is lost, or tapped during a blip, goes again by itself with the same id (15 s).
+  `test/ui/press.js` (held, rolling fingers: `test/kit/finger.js`) checks it; the touch bots tap too fast to.
 - **Keyboard + Send**: a touch on a form's submit button while its field has focus submits on pointerdown
   (and swallows the click that follows); the emoji bar hides while typing (`body.typing`); the page keeps
   room under the bar for its measured height (`--react-h`). iPhone haptics (`haptic` → hidden switch)
@@ -202,6 +213,14 @@ testing tools: `docs/design/testing-and-bots.md`. The short version:
 - **Feel**: `Rumpus.haptic(ms | pattern)` on every tap (Android vibrate, iPhone switch-tick). Phones
   can't pinch/double-tap zoom or select text; the status line under the header always says what's
   happening; timers use server time (`Rumpus.time.now()`), never `Date.now()`.
+
+- **Never wait for a sleeping phone**: "is everyone done?" goes through `waitingIds()` / `allIn()` (`games/base.js`),
+  which leave out phones gone for `RUMPUS_AWAY_MS` (20 s); `playerIds()` is for who plays, not who we wait for.
+  After that time the server calls the game's `onPlayerLeft('')`, so that handler must re-check the phase.
+- **Phone id on the website** (`cf.knock`, sent as PeerJS metadata): a reload or rescan is the same phone, so the
+  📶 help counts its attempts properly. 📶 needs only the permission, not a microphone.
+- **The Deep End's match key lives twice**: `singular`/`keyOf` in `games/deepend.js` and `dd_word`/`dd_key` in
+  `tools/build-content.py`; change both.
 
 ## Feel on cheap devices (Cottage Lab, docs/future-features/feel-plan.md)
 
