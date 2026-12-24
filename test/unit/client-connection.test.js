@@ -9,29 +9,54 @@ function phone(onResult) {
   const source = fs.readFileSync('public/play.js', 'utf8');
   let reply;
   let slow;
+  /** @type {(() => void) | undefined} */ let again;
+  let now = 1000;
+  /** @type {any[]} */ const sent = [];
   const classes = new Set();
   const button = { disabled: true, classList: { remove: () => {} } };
   const context = vm.createContext({
     lastScreenKey: 'question-1', ended: false, __onResult: onResult,
-    window: { setTimeout: (fn) => { slow = fn; return 1; } },
+    window: { setTimeout: (fn, ms) => { if (ms === 250 && !slow) slow = fn; else again = fn; return 1; } },
+    Date: { now: () => now },
     clearTimeout: () => {}, setTimeout: () => {},
     document: { body: { classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) } } },
-    socket: { connected: true, timeout: () => ({ emit: (ev, data, cb) => { reply = cb; } }) }, DEVICE: 'd',
+    socket: { connected: true, timeout: () => ({ emit: (ev, data, cb) => { sent.push(data); reply = cb; } }) }, DEVICE: 'd',
     gameView: { querySelectorAll: () => [button] }, banner: { hidden: true },
   });
   vm.runInContext(source.slice(source.indexOf('let sendSeq = 0;'), source.indexOf('/** Newest-wins input')), context);
   vm.runInContext('seated = true; send({ answer: 1 }' + (onResult ? ', __onResult' : '') + ')', context);
-  return { context, classes, button, reply: (...args) => reply(...args), slow: () => slow() };
+  return { context, classes, button, reply: (...args) => reply(...args), slow: () => slow(), sent, later: () => again && again(), pass: (ms) => { now += ms; } };
 }
 
 test('failed answer restores controls on the current question', () => {
   const p = phone();
   p.slow();
   assert.ok(p.classes.has('sending'));
+  p.pass(16000);
   p.reply(new Error('timeout'));
   assert.equal(p.button.disabled, false);
   assert.equal(p.context.banner.hidden, false);
   assert.equal(p.classes.has('sending'), false);
+});
+
+test('a lost confirmation or a dropped link: the same answer goes again by itself, with the same id', () => {
+  const p = phone();
+  p.reply(new Error('timeout'));
+  assert.equal(p.sent.length, 2);
+  assert.equal(p.sent[1].sid, p.sent[0].sid, 'the TV takes it once');
+  assert.equal(p.button.disabled, true, 'still on its way');
+  vm.runInContext('seated = false', p.context);
+  p.reply(new Error('timeout'));
+  assert.equal(p.sent.length, 2, 'nothing goes out without a seat');
+  p.later();
+  assert.equal(p.sent.length, 2);
+  vm.runInContext('seated = true', p.context);
+  p.later();
+  assert.equal(p.sent.length, 3);
+  p.reply(null, { ok: true });
+  p.context.lastScreenKey = 'question-2';
+  p.later();
+  assert.equal(p.sent.length, 3);
 });
 
 test('late answer failure cannot unlock a later question or show a stale error', () => {
@@ -54,6 +79,7 @@ test('successful answer leaves controls locked until the next server view', () =
 test('send result callback reports failure and success, even when the screen changed before the ack', () => {
   /** @type {boolean[]} */ const results = [];
   const failed = phone((/** @type {boolean} */ ok) => results.push(ok));
+  failed.pass(16000);
   failed.reply(new Error('timeout'));
   assert.deepEqual(results, [false], 'a timed-out send lets its game keep/retry the draft');
   const accepted = phone((/** @type {boolean} */ ok) => results.push(ok));

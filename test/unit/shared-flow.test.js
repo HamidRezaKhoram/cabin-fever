@@ -129,8 +129,9 @@ test('Campfire Quips doesn\'t wait for a sleeping phone, writing or voting', () 
   try {
     game.start(); doze(room);
     for (const id of ['p0', 'p1', 'p2']) for (let k = 0; k < 2; k++) game.handleSubmit(id, { text: `a quip ${id} ${k}` });
+    assert.notStrictEqual(game.phase, 'answering');
+    while (game.phase === 'results') game.nextMatchup(); // (a matchup the sleeper was in is a forfeit: no vote)
     assert.strictEqual(game.phase, 'voting');
-    while (game.phase === 'voting' && game.matchups[game.matchIndex].answers.some((/** @type {any} */ a) => a == null)) game.finishMatchup();
     const m = game.matchups[game.matchIndex];
     for (const id of ['p0', 'p1', 'p2']) if (!m.authors.includes(id)) game.handleSubmit(id, { choice: 0 });
     assert.notStrictEqual(game.phase, 'voting');

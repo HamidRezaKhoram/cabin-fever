@@ -1,5 +1,5 @@
 /* Test helper: was every line given to Rumpus.host.say() really heard on the TV page?
- * Listens to the sound itself (an AnalyserNode on the narrator's bus and one on the speakers), not to calls.
+ * Listens to the sound itself (a meter on the narrator's bus and one on the speakers), not to calls.
  *   const heard = require('./heard');
  *   await heard.install(page);                       // before page.goto
  *   await heard.fakeVoice(page, { latency });        // optional: quick, exact-length speech (server build + worker)
@@ -14,39 +14,45 @@ const CPS = 15; // characters a second (Kokoro at normal speed: 14-16)
 
 function inPage() {
   const W = /** @type {any} */ (window);
-  const log = W.__heard = { says: [], voice: [], out: [], tts: [], ctxs: new Set(), taps: [] };
-  const FRAME = 0.02;
-  /** Tap a node: frames of 20 ms [performance time, rms]. The window (0.68 s) overlaps the 150 ms poll: no gaps. */
-  function tap(node, into) {
-    const ctx = node.context;
-    const an = ctx.createAnalyser(); an.fftSize = 32768; an.smoothingTimeConstant = 0;
-    realConnect.call(node, an);
-    log.taps.push({ ctx, an, into, done: ctx.currentTime, buf: new Float32Array(an.fftSize) });
-  }
+  const log = W.__heard = { says: [], voice: [], out: [], tts: [], ctxs: new Set() };
+  /** Tap a node on the audio thread (a busy page can't make the meter miss sound): every 20 ms [page time, rms]. */
+  const METER = `registerProcessor('cf-meter', class extends AudioWorkletProcessor {
+    constructor() { super(); this.e = 0; this.n = 0; this.out = []; }
+    process(inputs) {
+      const ch = inputs[0] && inputs[0][0];
+      if (ch) for (const v of ch) this.e += v * v;
+      this.n += 128;
+      if (this.n >= sampleRate * 0.02) { this.out.push([currentTime, Math.sqrt(this.e / this.n)]); this.e = 0; this.n = 0; }
+      if (this.out.length >= 5) { this.port.postMessage(this.out); this.out = []; }
+      return true;
+    }
+  });`;
+  const modules = new WeakMap();
   const realConnect = AudioNode.prototype.connect;
+  async function tap(node, into) {
+    const ctx = node.context;
+    if (!modules.has(ctx)) modules.set(ctx, ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([METER], { type: 'text/javascript' }))));
+    await modules.get(ctx);
+    const meter = new AudioWorkletNode(ctx, 'cf-meter', { numberOfOutputs: 0 });
+    // Page time = audio time + offset. Messages can only be late, so the smallest recent offset is the true one
+    // (recent: the audio clock itself falls behind when the computer is overloaded).
+    /** @type {number[]} */ const seen = [];
+    meter.port.onmessage = (e) => {
+      seen.push(performance.now() - e.data[e.data.length - 1][0] * 1000);
+      if (seen.length > 10) seen.shift();
+      const offset = Math.min(...seen);
+      for (const [t, rms] of e.data) into.push([t * 1000 + offset, rms]);
+    };
+    realConnect.call(node, meter);
+  }
   AudioNode.prototype.connect = function (dest, ...a) {
-    if (dest instanceof AudioDestinationNode && !this.__tapped) { this.__tapped = true; tap(this, log.out); }
+    if (dest instanceof AudioDestinationNode && !this.__tapped) { this.__tapped = true; void tap(this, log.out); }
     return realConnect.call(this, dest, ...a);
   };
-  const poll = () => {
-    for (const t of log.taps) {
-      const now = t.ctx.currentTime, rate = t.ctx.sampleRate, p = performance.now();
-      if (now <= t.done) continue;
-      t.an.getFloatTimeDomainData(t.buf);
-      const len = t.buf.length, from = Math.max(t.done, now - len / rate);
-      for (let s = from; s + FRAME <= now; s += FRAME) {
-        const i0 = Math.max(0, Math.round(len - (now - s) * rate)), i1 = Math.min(len, i0 + Math.round(FRAME * rate));
-        let e = 0; for (let i = i0; i < i1; i++) e += t.buf[i] * t.buf[i];
-        t.into.push([p - (now - s) * 1000, Math.sqrt(e / Math.max(1, i1 - i0))]);
-        t.done = s + FRAME;
-      }
-    }
-  };
-  setInterval(poll, 150); log.poll = poll;
   document.addEventListener('DOMContentLoaded', () => {
     const R = W.Rumpus, audio = R.music.audio;
     const seen = new WeakSet();
-    R.music.audio = () => { const a = audio(); if (!seen.has(a.out)) { seen.add(a.out); log.ctx = a.ctx; tap(a.out, log.voice); } return a; };
+    R.music.audio = () => { const a = audio(); if (!seen.has(a.out)) { seen.add(a.out); log.ctx = a.ctx; void tap(a.out, log.voice); } return a; };
     const say = R.host.say;
     R.host.say = (t) => { log.says.push({ text: t, at: performance.now(), on: R.host.isEnabled() }); return say(t); };
   });
@@ -107,7 +113,7 @@ async function fakeVoice(page, { latency = (n) => 200 + 38 * n, server = true } 
 
 async function lines(page, floor = 0.004) {
   return page.evaluate(([floor, cps]) => {
-    const L = window.__heard; L.poll();
+    const L = window.__heard;
     const now = performance.now();
     return L.says.map((s, i) => {
       const next = L.says[i + 1], end = next ? next.at : now;

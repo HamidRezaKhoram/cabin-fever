@@ -245,7 +245,7 @@ let sendPress = null;
 /** The submit a touch already made: its own click (which follows) mustn't send it a second time. @type {{ btn: Element, at: number } | null} */
 let sentByTouch = null;
 /** How far a finger may move on Send and still count as a tap. */
-const SEND_SLOP = 10;
+const SEND_SLOP = 24; // (a thumb rolls 10–15 px; 10 lost real presses without a word)
 document.addEventListener('pointerdown', (e) => {
   if (e.button > 0) return;
   const btn = /** @type {HTMLButtonElement | null} */ (e.target instanceof Element ? e.target.closest('button') : null);
@@ -279,6 +279,53 @@ document.addEventListener('click', (e) => {
   sentByTouch = null;
   e.preventDefault();
   e.stopPropagation();
+}, true);
+// ---- A press belongs to the button it began on. The browser gives a touch's click to whatever is under the finger
+// when it LIFTS: if an update moved the screen meanwhile (a bar appeared, an answer wrapped), the tap went to
+// nothing, or to the wrong answer. So: the click goes to the pressed button (or its twin, if the screen was
+// redrawn), one is made when the browser gives none, and a press begun on the last question never answers this one.
+/** @type {{ btn: HTMLButtonElement, sig: string, nth: number, screen: string | null, id: number, x: number, y: number, up: number } | null} */
+let press = null;
+/** A press already turned into a click: the browser's own late one is dropped. */
+let pressDoneAt = 0;
+let ourClick = false;
+/** What a button is, whatever it looks like now. @param {Element} el */
+const buttonSig = (el) => [...el.attributes].filter((a) => !LOOKS.test(a.name)).map((a) => `${a.name}=${a.value}`).join(' ');
+/** @param {string} sig */
+const sameButtons = (sig) => [...document.querySelectorAll('button')].filter((b) => buttonSig(b) === sig);
+function finishPress() {
+  const p = press;
+  press = null;
+  if (!p) return;
+  pressDoneAt = Date.now();
+  if (p.screen !== lastScreenKey) return;
+  const b = p.btn.isConnected ? p.btn : sameButtons(p.sig)[p.nth];
+  if (!b || b.disabled) return;
+  ourClick = true;
+  try { b.click(); } finally { ourClick = false; }
+}
+document.addEventListener('pointerdown', (e) => {
+  press = null; pressDoneAt = 0;
+  const btn = /** @type {HTMLButtonElement | null} */ (e.pointerType === 'touch' && e.target instanceof Element ? e.target.closest('button') : null);
+  if (!btn || btn.disabled || sendPress) return; // (Send with the keyboard open has its own way, above)
+  const sig = buttonSig(btn);
+  press = { btn, sig, nth: sameButtons(sig).indexOf(btn), screen: lastScreenKey, id: e.pointerId, x: e.clientX, y: e.clientY, up: 0 };
+});
+document.addEventListener('pointermove', (e) => { if (press && press.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > SEND_SLOP) press = null; }, { passive: true });
+document.addEventListener('pointercancel', (e) => { if (press && press.id === e.pointerId) press = null; }); // it became a scroll
+document.addEventListener('pointerup', (e) => {
+  const p = press;
+  if (!p || p.id !== e.pointerId) return;
+  p.up = Date.now();
+  window.setTimeout(() => { if (press === p) finishPress(); }, 120); // no click came: it was lost
+});
+document.addEventListener('click', (e) => {
+  if (ourClick || !e.isTrusted) return;
+  if (press && press.up) {
+    if (e.target instanceof Element && press.btn.isConnected && press.btn.contains(e.target) && press.screen === lastScreenKey) { press = null; return; } // as it should be
+    e.preventDefault(); e.stopPropagation();
+    finishPress();
+  } else if (pressDoneAt && Date.now() - pressDoneAt < 700) { e.preventDefault(); e.stopPropagation(); }
 }, true);
 // While typing, the emoji bar hides: on Android it rides up on top of the keyboard, right over Send.
 document.addEventListener('focusin', syncTyping);
@@ -730,6 +777,10 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
 }
 
 let sendSeq = 0;
+/** No confirmation after this long: the same send goes again (the TV takes it once). */
+const SEND_AGAIN = 2500;
+/** Trying this long without luck: ask for another tap. */
+const SEND_GIVE_UP = 15000;
 /** Until when a "that didn't go" message stays up (other players' updates used to wipe it at once). */
 let bannerUntil = 0;
 /** This page load (submit ids are unique per load). */
@@ -782,15 +833,6 @@ function send(payload, onResult) {
     const all = /** @type {HTMLButtonElement[]} */ ([.../** @type {NodeListOf<HTMLButtonElement>} */ (gameView.querySelectorAll('[data-send]'))]);
     if (all.length && all.every((x) => x.disabled)) tapLocked = all;
   }
-  // Not seated on a live link (offline, or reconnected but not yet back in the seat): don't send. The
-  // transport would hold it and deliver it ahead of the rejoin, where it was turned down anyway.
-  if (!seated || !socket.connected) {
-    unlockSends();
-    banner.textContent = 'Not connected to the TV — tap again when it\'s back';
-    banner.hidden = false;
-    finish(false);
-    return;
-  }
   // The same tap again on the same screen after its confirmation got lost: the same id, so the TV
   // takes it once (it may have arrived; a second Cottage Crush note used up the note budget).
   const key = screen + '|' + JSON.stringify(payload);
@@ -798,14 +840,43 @@ function send(payload, onResult) {
   retry = null;
   const at = window.Rumpus && window.Rumpus.time ? window.Rumpus.time.now() : Date.now();
   const slow = window.setTimeout(() => { if (seq === sendSeq && screen === lastScreenKey) document.body.classList.add('sending'); }, 250);
-  socket.timeout(6000).emit('player:submit', { payload, sid, at }, (/** @type {any} */ err, /** @type {any} */ res) => {
+  const startedAt = Date.now();
+  /** @param {string} why */
+  const failed = (why) => {
     clearTimeout(slow);
-    if (err) retry = { key, sid };
-    finish(!err && !!res && res.ok === true);
+    finish(false);
     if (seq !== sendSeq) return;
     document.body.classList.remove('sending');
     if (screen !== lastScreenKey || ended) return;
-    if (!err && res && res.ok) {
+    unlockSends();
+    if (window.Rumpus && window.Rumpus.haptic) window.Rumpus.haptic([30, 80, 30]); // it didn't go: a buzz you can feel
+    banner.textContent = why;
+    banner.hidden = false;
+    bannerUntil = Date.now() + 3000;
+    setTimeout(() => { if (socket.connected && Date.now() >= bannerUntil) banner.hidden = true; }, 3050);
+  };
+  // A blip (the link dropped, or its confirmation got lost) heals by itself: the answer goes again, with the same
+  // id, for as long as its screen is up. Only then is the player asked to tap again.
+  const attempt = () => {
+    if (seq !== sendSeq || screen !== lastScreenKey || ended) { clearTimeout(slow); finish(false); return; }
+    if (Date.now() - startedAt > SEND_GIVE_UP) { retry = { key, sid }; failed('That didn\'t reach the TV — tap again'); return; }
+    // Not seated on a live link (offline, or reconnected but not yet back in the seat): wait. The
+    // transport would hold it and deliver it ahead of the rejoin, where it was turned down anyway.
+    if (!seated || !socket.connected) {
+      banner.textContent = 'Reconnecting — your answer goes as soon as the TV is back';
+      banner.hidden = false;
+      bannerUntil = Date.now() + 600;
+      window.setTimeout(attempt, 250);
+      return;
+    }
+    socket.timeout(SEND_AGAIN).emit('player:submit', { payload, sid, at }, (/** @type {any} */ err, /** @type {any} */ res) => {
+      if (err) { retry = { key, sid }; attempt(); return; }
+      if (!res || !res.ok) { failed(res && res.rejected ? 'The TV didn\'t take that — try again' : 'That didn\'t reach the TV — tap again'); return; }
+      clearTimeout(slow);
+      finish(res.ok === true);
+      if (seq !== sendSeq) return;
+      document.body.classList.remove('sending');
+      if (screen !== lastScreenKey || ended) return;
       bannerUntil = 0; // (an older "try again" is settled)
       // Taken, but nothing on the TV's side changed (the same hunch twice, a tap that was a no-op):
       // no new screen state comes, so nothing redraws this screen — its buttons would stay dead (the
@@ -813,15 +884,9 @@ function send(payload, onResult) {
       // The same when the new view was patched in place (a vote you can change, one 🤯 of several, "Change
       // answer"): the patch keeps this tap's lock, so it is lifted here and the TV's view decides.
       window.setTimeout(() => { if (seq === sendSeq && screen === lastScreenKey && !ended) { unlockSends(); lockAsDrawn(); } }, 400);
-      return;
-    }
-    unlockSends();
-    if (window.Rumpus && window.Rumpus.haptic) window.Rumpus.haptic([30, 80, 30]); // it didn't go: a buzz you can feel
-    banner.textContent = res && res.rejected ? 'The TV didn\'t take that — try again' : 'That didn\'t reach the TV — tap again';
-    banner.hidden = false;
-    bannerUntil = Date.now() + 3000;
-    setTimeout(() => { if (socket.connected && Date.now() >= bannerUntil) banner.hidden = true; }, 3050);
-  });
+    });
+  };
+  attempt();
 }
 
 /** Newest-wins input (tilt): no ack, no "Sending…", and it may be dropped — the next one replaces
