@@ -1335,7 +1335,7 @@ const allPages = t.pages;
               const html = kind === 'host' ? impl.host(st) : impl.player(st);
               if (typeof html !== 'string' || !html.trim()) return 'rendered nothing';
               if (kind === 'host' && impl.moment) { const m = impl.moment(st); if (m !== null && typeof m !== 'object') return 'moment returned junk'; }
-              if (kind === 'host' && impl.narrate) { const line = impl.narrate(st); if (line !== null && (typeof line !== 'string' || !line.trim())) return 'narrator returned junk'; }
+              if (kind === 'host') { const line = Rumpus.narration.line(st); if (line !== null && (typeof line !== 'string' || !line.trim())) return 'narrator returned junk'; }
             }
             return null;
           } catch (e) { return String(e && e.stack || e).slice(0, 300); }
@@ -1371,6 +1371,7 @@ const allPages = t.pages;
   });
 
   await require('./answers').answerChecks({ check, browser, watch, BASE });
+  await require('./tv-page')(browser, BASE, check, watch);
 
   // The nightly lab plays 6 short-named robots, so what it measures depends on the draw. These are the screens that
   // zoom the most, made as crowded as a real room can: 8 players with 16-letter names, a long prompt, the stakes badge.

@@ -195,7 +195,6 @@
   });
   register('minigames', {
     // The rule, read over the slides (without them the intro is too short to speak over).
-    narrate(s) { const g = s.gameState; return s.phase === 'mg-intro' && g.how ? `${g.miniName}! ${g.rule}` : null; },
     host(s) {
       const g = s.gameState;
       const tag = `<p class="round-tag">Minigame ${g.round} of ${g.totalRounds}</p>`;
@@ -581,14 +580,6 @@
   /** What the TV's answer judge (public/judge.js) said about an off-chart answer. @param {string | null} r */
   const ddRobot = (r) => (r === 'fits' ? '🤖 fits: it counts' : r === 'doubt' ? '🤖 doubts it' : r === 'unsure' ? '🤖 not sure' : '');
   register('deepend', {
-    /** @param {any} s */
-    narrate(s) {
-      const g = s.gameState;
-      if (s.phase === 'dd-answer') return `${g.prompt}. Skip the obvious: the rarer it is, the deeper you dive.`;
-      if (s.phase === 'dd-judge') return 'Some of you went off the chart. Does it count?';
-      if (s.phase === 'dd-reveal') return 'Everybody off the dock. Let’s see who hit the bottom.';
-      return null;
-    },
     host(s) {
       const g = s.gameState;
       if (s.phase === 'dd-answer') {
@@ -778,14 +769,6 @@
   const ttCalls = new Map();
   let ttKey = '';
   register('twotruths', {
-    /** @param {any} s */
-    narrate(s) {
-      const g = s.gameState;
-      if (s.phase === 'tt-write') return `Confess: ${g.prompt}. Some of you are telling the truth. Some of you… are not.`;
-      if (s.phase === 'tt-judge') return 'Real, or made up? Call it.';
-      if (s.phase === 'tt-reveal' && g.current) return g.current.lie ? `${g.current.author} made that up!` : `That really happened to ${g.current.author}!`;
-      return null;
-    },
     host(s) {
       const g = s.gameState;
       const head = `${roundTag(g)}<p class="big-sub tt-confess">Confess…</p><h1 class="prompt">${esc(g.prompt)}</h1>`;
@@ -928,15 +911,6 @@
   const crNotes = (list, dir) => `<ul class="crush-list">${list.map((n) => `<li class="crush-note"><b>${dir === 'out' ? `To ${esc(n.to)}` : `From ${esc(n.from)}`}:</b> “${esc(n.text)}”
       <br><span class="byline">${n.reply ? `${dir === 'out' ? `↩ ${esc(n.to)} replied` : '↩ You replied'}: <b>${esc(n.reply)}</b>` : dir === 'out' ? '↩ no reply yet' : '↩ not answered yet'}</span></li>`).join('')}</ul>`;
   register('crush', {
-    /** @param {any} s */
-    narrate(s) {
-      const g = s.gameState;
-      if (s.phase === 'cr-mingle') return g.evening === 1 ? 'Welcome to the singles weekend. Slip a note to someone special.' : `Evening ${g.evening}. The dock lights are on.`;
-      if (s.phase === 'cr-reply') return 'Time to answer your admirers.';
-      if (s.phase === 'cr-pick') return 'Who will you ask out tonight?';
-      if (s.phase === 'cr-reveal') { const p = (g.pairs || []).find((/** @type {{ mutual: boolean }} */ x) => x.mutual); return p ? `It's a date: ${p.a} and ${p.b}!` : 'Nobody matched tonight. Ouch.'; }
-      return null;
-    },
     host(s) {
       const g = s.gameState;
       const tag = `<p class="round-tag">Evening ${g.evening} of ${g.totalRounds}${g.multiplier > 1 ? `<span class="double-badge">${g.multiplier}× POINTS</span>` : ''}</p>`;
@@ -1269,13 +1243,6 @@
   };
 
   register('looncall', {
-    /** @param {any} s */
-    narrate(s) {
-      const r = s.gameState.result;
-      if (s.phase !== 'lc-result' || !r) return null;
-      const top = r.rows.find((/** @type {{ grade: string | null }} */ x) => x.grade === 'Nailed it!');
-      return r.sync ? `In sync ${r.sync} times! Beautiful choir.` : top ? `${top.nickname} nailed it!` : 'The loons are… still learning.';
-    },
     host(s) {
       const g = s.gameState;
       lcSched = g.sched || null;
@@ -1503,16 +1470,6 @@
   };
 
   register('lantern', {
-    /** @param {any} s */
-    narrate(s) {
-      const g = s.gameState;
-      if (s.phase === 'll-intro') return `${g.sceneName}! ${g.rule}`;
-      if (s.phase === 'll-result' && g.result && g.result.rows[0]) {
-        const top = g.result.top || [g.result.rows[0].nickname];
-        return g.result.haul !== null ? `The raft caught ${g.result.haul} lanterns!` : top.length ? `${top.join(' and ')} ${top.length > 1 ? 'glide' : 'glides'} to the top!` : null;
-      }
-      return null;
-    },
     host(s) {
       const g = s.gameState;
       llNames = (g.boats || []).map((/** @type {{ nickname: string }} */ b) => b.nickname);
@@ -1757,18 +1714,6 @@
       const g = s.gameState;
       if (s.phase === 'st-reveal' && g.reveal) return g.reveal.ok ? null : { shakeAt: g.reveal.cards.length * g.cardMs };
       if (s.phase === 'st-final' && g.winner === 'cottage') return { confettiAt: 500 };
-      return null;
-    },
-    /** The narrator tells the story of the storm. @param {any} s */
-    narrate(s) {
-      const g = s.gameState;
-      if (s.phase === 'st-roles') return 'A storm is rolling in over the lake. Check your secret role — and trust no one.';
-      if (s.phase === 'st-talk') return `${g.choreNames[g.choreIndex]}. ${g.event.name}: ${g.event.desc} ${g.leader}, choose ${g.crewSize} for your crew.`;
-      if (s.phase === 'st-votes') return g.votes && g.votes.approved ? 'The crew heads out into the wind.' : g.storm >= 3 ? 'Too much arguing. The storm is here.' : 'Voted down! The storm creeps closer.';
-      // Said as the cards start to flip, so it mustn't give the result away (the TV shows it at the end).
-      if (s.phase === 'st-reveal') return g.reveal ? 'The crew is back. Let\'s see the cards…' : null;
-      if (s.phase === 'st-accuse') return g.winner === 'cottage' ? 'The cottage is ready. But the raccoons are hunting for the Lookout…' : 'The raccoons win! Now — who were they?';
-      if (s.phase === 'st-final') return 'The masks come off.';
       return null;
     },
   });

@@ -229,7 +229,7 @@ const TTS_CACHE_BYTES = 24 * 1024 * 1024;
 let ttsBytes = 0;
 let ttsBusy = 0;
 app.get('/api/tts', (/** @type {any} */ req, /** @type {any} */ res) => {
-  const text = String(req.query.text || '').replace(/[^\p{L}\p{N}\p{P}\p{Zs}]/gu, '').trim().slice(0, 240);
+  const text = String(req.query.text || '').replace(/[^\p{L}\p{N}\p{P}\p{Zs}]/gu, '').trim().slice(0, 1000);
   if (!text) { res.status(400).end(); return; }
   const cacheKey = (req.query.lang === 'fr' ? 'fr:' : 'en:') + text;
   if (ttsCache.has(cacheKey)) { res.type('audio/wav').send(ttsCache.get(cacheKey)); return; }

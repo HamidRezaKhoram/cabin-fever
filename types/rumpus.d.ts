@@ -177,10 +177,12 @@ interface RumpusNS {
   /** The font size (px) at which a whole list fills `maxHeight` (0: it has no room to grow). */
   fillSize(el: HTMLElement, opts: { maxHeight: number; maxPx: number; cls?: string }): number;
   fitAll(root: Element): void;
-  register(id: string, impl: { host(s: any): string; player(s: any): string; bind?(root: HTMLElement, api: any): void; narrate?(s: any): string | null; moment?(s: any): { shakeAt?: number, confettiAt?: number } | null }): void;
+  register(id: string, impl: { host(s: any): string; player(s: any): string; bind?(root: HTMLElement, api: any): void; moment?(s: any): { shakeAt?: number, confettiAt?: number } | null }): void;
   games: Record<string, any>;
   /** Cottage Olympics' how-to slides on the TV (public/mg-howto.js; absent on phones). */
   mgHowto?: { SLIDES: Record<string, [string, string, (t: number) => void][]>; html(gs: any): string; slideAt(ms: number, each: number): number };
+  /** What Rocco says on every TV screen (public/narrate.js; TV page only). */
+  narration: { line(s: any, awards?: { title: string, name: string }[]): string | null; steps(s: any): { at: number, text: string }[] };
   /** The Deep End's answer judge on the TV (public/judge.js; absent on phones). */
   judge?: { warm(): void; ask(q: string, texts: string[]): Promise<(number | null)[] | null>; info: { state: string; ms: number; error: string } };
   /** One look for every written answer (public/answer-text.js; phone page only). */

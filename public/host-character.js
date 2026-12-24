@@ -549,24 +549,24 @@
   }
 
   /** Spoken version of on-screen text: blanks read as "blank". @param {string} text */
-  const speakable = (text) => text.replace(/_{2,}/g, ' blank ').replace(/\s+/g, ' ').trim().slice(0, 240);
+  const speakable = (text) => text.replace(/_{2,}/g, ' blank ').replace(/\s+/g, ' ').trim().slice(0, 1000);
 
   /** @param {string} text */
   function say(text) {
     const t = speakable(text);
     if (!t) return;
-    bubble.textContent = t;
+    bubble.textContent = t.length > 140 ? t.slice(0, 139).replace(/\s+\S*$/, '') + '…' : t; // the voice says it all
     bubble.hidden = false;
-    const ms = Math.min(9000, 1500 + t.length * 60);
+    const ms = Math.min(9000, 1500 + t.length * 60); // the bubble makes room again; the voice may go on
     bubbleUntil = Date.now() + ms;
-    talkUntil = Date.now() + Math.min(ms, 600 + t.length * 55);
+    talkUntil = Date.now() + 600 + t.length * 55;
     wake();
     if (!enabled) return;
     hush();
     stopNatural();
     waiting = null;
     const fr = !!(R.i18n && R.i18n.lang() === 'fr');
-    if (R.music && R.music.duck) R.music.duck(Math.min(8000, 800 + t.length * 70), 0.45);
+    if (R.music && R.music.duck) R.music.duck(Math.min(40000, 800 + t.length * 70), 0.45);
     // Kokoro speaks English only; French rooms, the "Classic robot" choice and TVs without the
     // model (or too slow for it) use the classic voice.
     if (!fr && voiceId.startsWith('sys:') && speakSystem(t)) return;

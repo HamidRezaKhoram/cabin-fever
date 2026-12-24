@@ -23,6 +23,7 @@
     "public/mg-howto.js",
     "public/narrator-audio.js",
     "public/host-character.js",
+    "public/narrate.js",
     "public/judge.js",
     "public/host.js"
   ]

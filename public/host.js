@@ -145,25 +145,42 @@ function narrateIntro(gameId) {
   const rule = (RULES[gameId] || [])[0];
   if (meta) window.Rumpus.host.say(`${meta.name}! ${rule || ''}`);
 }
-/** The main prompt of a screen (question, prompt card), read once when it appears — or the game's own
- * line for it. @param {any} g @param {string | null} [line] */
-function narratePrompt(g, line = null) {
-  if (!g || (!line && isRevealPhase(state.phase))) return;
-  const text = line || g.prompt || g.question || g.blackCard || '';
-  if (!text || text === lastSpoken) return;
-  // A game's first prompt waits for the intro card (and its line) to finish; every other prompt is
-  // read the moment it's on screen (a fixed 900 ms wait made the voice trail the text).
+/** @type {number[]} */
+let voiceTimers = [];
+let voiceKey = '';
+/** @type {string | null} */
+let voiceLine = null;
+/** Say what this screen says (public/narrate.js): once when it appears, again when its line changes (the next
+ * confession, "Where will it land?"), then its timed lines. Lines of the screen before that haven't started
+ * are dropped. @param {any} st @param {string} key @param {boolean} fresh a game just started */
+function narrateScreen(st, key, fresh) {
+  const { narration, host } = window.Rumpus;
+  if (fresh) lastSpoken = ''; // the same opening line is said again in the next game
+  const text = narration.line(st, lastAwards);
+  if (key === voiceKey && text === voiceLine) return;
+  voiceKey = key; voiceLine = text;
+  voiceTimers.forEach((t) => clearTimeout(t));
+  // While the title card is up its own line is playing: the screen's line follows it.
   const wait = Math.max(0, introUntil - Date.now());
-  // The intro gives us four seconds of public, already-visible text to synthesize in the background.
-  // prepare() never plays or interrupts the intro line; say() still owns the actual start time.
-  const phase = state.phase;
-  const speak = () => { lastSpoken = text; window.Rumpus.host.say(text); };
-  // (Everyone was done before the card went away: the next screen has its own line.)
-  if (wait) { void window.Rumpus.host.prepare(text); setTimeout(() => { if (state.phase === phase) speak(); }, wait); }
-  else speak();
+  const all = [...(text ? [{ at: 0, text }] : []), ...narration.steps(st)].filter((x) => x.text !== lastSpoken);
+  if (all.length && wait + all[0].at > 0) void host.prepare(all[0].text);
+  // (40 ms: never in the same task as the screen change — one long freeze on a slow TV.)
+  voiceTimers = all.map((x) => window.setTimeout(() => { lastSpoken = x.text; host.say(x.text); }, Math.max(40, wait + x.at)));
 }
 /** When the current intro card goes away (showIntro). */
 let introUntil = 0;
+/** The title card on screen, and Storm Watch's one still to come. @type {HTMLElement | null} */
+let introCard = null;
+/** @type {number | undefined} */
+let introTimer;
+/** The screen under the title card moved on (Skip, a vote, End): the card must not cover the next one. */
+function endIntro() {
+  clearTimeout(introTimer);
+  introUntil = 0;
+  if (introCard) introCard.remove();
+  introCard = null;
+  document.querySelectorAll('.storm-transition').forEach((el) => el.remove());
+}
 
 function showIntro(/** @type {any} */ gameId) {
   const meta = gameList().find((/** @type {any} */ g) => g.id === gameId);
@@ -178,6 +195,7 @@ function showIntro(/** @type {any} */ gameId) {
       <div class="intro-crew">${state.players.map((/** @type {any} */ p) => playerImg(p, 'avatar big bob')).join('')}</div>
     </div>`;
   document.body.appendChild(el);
+  introCard = el;
   introUntil = Date.now() + 4000;
   setTimeout(() => el.classList.add('out'), 3800);
   setTimeout(() => el.remove(), 4400);
@@ -404,6 +422,9 @@ document.addEventListener('click', (e) => {
     if (again && document.body.classList.contains('kbd')) again.focus({ preventScroll: true });
   }
   if (act.dataset.act === 'lineup-play' && lineup.length) {
+    // Too few players for every game in it: the server would refuse, so say why and keep the lineup.
+    const min = Math.min(...lineup.map((x) => Number((gameList().find((/** @type {any} */ gm) => gm.id === x) || {}).minPlayers) || 2));
+    if (state.players.length < min) { remoteToast(`Needs ${min}+ players`); return; }
     socket.emit('host:startNight', { games: lineup });
     lineup = [];
   }
@@ -413,7 +434,7 @@ document.addEventListener('click', (e) => {
     render();
     // The shelf now holds that kind only: its first cartridge comes to the middle (the tab keeps the focus).
     const first = /** @type {HTMLElement | null} */ (document.querySelector('.shelf .game-pick'));
-    if (first) centreCart(first, true);
+    if (first) { showDetail(first); centreCart(first, true); }
   }
   if (act.dataset.act === 'surprise') surprise();
   if (act.dataset.act === 'edit-players') { editPlayers = !editPlayers; render(); }
@@ -1161,7 +1182,12 @@ function render() {
 
   // Work out end-of-game awards before the game-over screen is drawn.
   if (phase === 'gameover' && lastPhaseKey && !lastPhaseKey.startsWith('gameover')) {
-    if (gameStats) gameStats.snaps.push(snapshotScores());
+    if (gameStats) {
+      // The last result screen usually has the final scores already: a second, equal snapshot made
+      // every "last round" gain 0, so nobody ever got CLUTCH.
+      const end = snapshotScores(), prev = gameStats.snaps[gameStats.snaps.length - 1];
+      if (!prev || [...end].some(([id, v]) => v !== prev.get(id))) gameStats.snaps.push(end);
+    }
     lastAwards = computeAwards();
     gameStats = null;
   }
@@ -1192,6 +1218,8 @@ function render() {
 
   const key = [phase, g.round || 0, g.chainIndex || 0, g.matchIndex == null ? '' : g.matchIndex, g.skipSeq || 0].join(':');
   const phaseChanged = key !== lastPhaseKey;
+  const joinedLate = lastPhaseKey === null; // this page just loaded: a game on screen started before it
+  let freshGame = false;
   if (phaseChanged) {
     lastPhaseKey = key;
     // A game just started: title card + stinger, start tracking stats. ("Started" = a real game that
@@ -1199,49 +1227,37 @@ function render() {
     const isGame = inGame && g.gameId !== 'night';
     const fresh = isGame && startedGame !== g.gameId;
     startedGame = isGame ? g.gameId : null;
-    if (fresh) {
-      gameStats = { gameId: g.gameId, start: snapshotScores(), snaps: [] };
-      leaderId = null;
+    freshGame = fresh;
+    endIntro();
+    if (fresh) { gameStats = { gameId: g.gameId, start: snapshotScores(), snaps: [] }; leaderId = null; }
+    if (fresh && !joinedLate) {
       // Storm Watch is its own mode: a storm rolls in before the title card.
-      if (g.gameId === 'storm') { window.Rumpus.stormTransition(); introUntil = Date.now() + 7400; setTimeout(() => showIntro(g.gameId), 3400); } else showIntro(g.gameId);
+      if (g.gameId === 'storm') { window.Rumpus.stormTransition(); introUntil = Date.now() + 7400; introTimer = window.setTimeout(() => showIntro(g.gameId), 3400); } else showIntro(g.gameId);
       // Loon Call's tune-up clicks start right after the title card: no jingle or narrator over them
       // (never talk over a rhythm game).
       if (g.gameId === 'looncall') music.play(cueFor(state));
       else { music.play('intro', { then: cueFor(state) }); narrateIntro(g.gameId); }
-      // The first screen is often a question already (Fish Tales, Closest Cast…): read it once the card is gone.
-      const own = window.Rumpus.games[g.gameId];
-      narratePrompt(g, own && own.narrate ? own.narrate(state) : null);
     } else if (phase === 'gameover') {
       sfx.win(); fx.confetti(240);
-      const champ = (g.standings || [])[0];
-      if (champ && champ.score > 0) {
-        const tied = (g.standings || []).filter((/** @type {any} */ x) => x.score === champ.score).map((/** @type {any} */ x) => x.nickname);
-        window.Rumpus.host.cheer();
-        window.Rumpus.host.say(tied.length > 1 ? `It's a tie! ${tied.join(' and ')}, with ${champ.score} points!` : `${champ.nickname} wins with ${champ.score} points!`);
-      }
+      if ((g.standings || [])[0] && g.standings[0].score > 0) window.Rumpus.host.cheer();
       music.play('victory', { then: 'scoreboard' });
       lastAwards.forEach((a, i) => setTimeout(() => sfx.award(), 1000 + i * 500));
     } else {
-      // Sound and voice start one frame after the new screen: building the music cue's audio nodes and
-      // starting the narrator in the same task as the screen change made it one long freeze on a slow
+      // Sound starts one frame after the new screen: building the music cue's audio nodes
+      // in the same task as the screen change made it one long freeze on a slow
       // TV (Cottage Lab, feel-plan.md). 40 ms later is not something anyone can hear.
       const st = state;
       setTimeout(() => {
         music.setIntensity(g.multiplier === 2 ? 2 : 1);
         music.play(cueFor(st));
-        if (!line) narratePrompt(g); // a game's own line (below) already says the prompt: one voice per screen
         if (isRevealPhase(phase)) {
           window.Rumpus.host.cheer();
           if (['cg-reveal', 'mr-reveal', 'ml-reveal'].includes(phase)) sfx.drumroll();
           else sfx.reveal();
         } else if (inGame) sfx.phase();
       }, 40);
-      // Games with their own narration (spell duels, hidden roles, the dock reveal…) give Rocco a line.
       const impl = window.Rumpus.games[g.gameId];
-      const line = impl && impl.narrate ? impl.narrate(state) : null;
-      // Same public line, same 400 ms delay: spend it synthesizing, not waiting to start synthesis.
-      if (line) { void window.Rumpus.host.prepare(line); setTimeout(() => window.Rumpus.host.say(line), 400); }
-      // …and big moments: a shake (and confetti) timed to the reveal.
+      // Big moments: a shake (and confetti) timed to the reveal.
       const m = impl && impl.moment ? impl.moment(state) : null;
       if (m && m.shakeAt != null) fx.shake(m.shakeAt);
       if (m && m.confettiAt != null) setTimeout(() => fx.confetti(120), m.confettiAt);
@@ -1310,6 +1326,7 @@ function render() {
     countdown(g.endsAt, '.timer', tick); // (before the fit, as above: morph may have emptied the timer)
     if (phaseHtmlChanged) layoutStage();
   }
+  narrateScreen(state, key, freshGame); // on every update: some screens change what they say (the next confession)
   updateTimerBar(inGame ? g.endsAt : null);
   // Content attribution for sourced questions (Wikidata, Open Trivia DB, …).
   const srcEl = /** @type {HTMLElement} */ (document.getElementById('source-line'));
@@ -1560,7 +1577,7 @@ document.addEventListener('keydown', (e) => {
     const shelf = cur && dx && cur.matches('.game-pick') ? [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.shelf .game-pick'))] : null;
     const along = shelf && cur ? shelf[Math.max(0, Math.min(shelf.length - 1, shelf.indexOf(cur) + dx))] : null;
     const next = along || (onControl ? nearest(/** @type {HTMLElement} */ (cur), dx, dy)
-      : ((openBox() ? null : /** @type {HTMLElement | null} */ (document.querySelector('.game-pick:not([aria-disabled="true"])'))) || remoteTargets()[0] || null));
+      : ((openBox() ? null : /** @type {HTMLElement | null} */ (document.querySelector('.game-pick:not([aria-disabled="true"]), .next-game-btn'))) || remoteTargets()[0] || null));
     wantFocus = !next; // nothing to focus yet (the menu isn't drawn): it lands as soon as it is (keepFocus)
     if (next && next !== cur) {
       // Onto a cartridge, focusin turns the wheel (its clicks are the sound): no scrollIntoView on top of it.
@@ -1577,6 +1594,10 @@ document.addEventListener('keydown', (e) => {
     if (!card) { wantFocus = true; return; }
     card.focus({ preventScroll: true });
     if (lit) card.click(); else sfx.select();
+  } else if (e.key === 'Enter' && !onControl && document.querySelector('.next-game-btn')) {
+    // The final scores: OK goes on to the menu (its one button), without hunting for the focus first.
+    e.preventDefault();
+    /** @type {HTMLElement} */ (document.querySelector('.next-game-btn')).click();
   } else if (e.key === 'Enter' && onControl && cur instanceof HTMLSelectElement) {
     // OK on a dropdown: open its list where the browser can (Chrome won't open a <select> on Enter), else
     // step to the next choice (older TV browsers have no showPicker()).
