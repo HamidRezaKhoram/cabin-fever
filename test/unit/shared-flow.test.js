@@ -165,3 +165,40 @@ test('Lakeside Quiz doesn\'t wait for a sleeping phone\'s answer', () => {
     assert.strictEqual(game.phase, 'trivia-reveal');
   } finally { game.destroy(); }
 });
+
+test('Message in a Bottle doesn\'t wait for a sleeping phone\'s favourite or doodle vote', () => {
+  const { game, room } = mk('telephone');
+  try {
+    game.start(); doze(room);
+    const pic = 'data:image/png;base64,AAAA';
+    game.chains = ['p0', 'p1'].map((by) => ({ entries: [{ type: 'text', content: 'a goose', by: 'p3' }, { type: 'drawing', content: pic, by }] }));
+    game.favs = game.chains.map(() => new Map());
+    game.phase = 'tel-reveal'; game.revealIndex = 0; game.openFavs();
+    for (const id of ['p0', 'p1', 'p2']) game.handleFav(id, { fav: id === 'p0' ? 0 : 1 });
+    assert.strictEqual(game.revealIndex, 1, 'the favourites');
+    game.beginVote();
+    assert.strictEqual(game.phase, 'tel-vote');
+    for (const id of ['p0', 'p1', 'p2']) game.handleVote(id, { key: id === 'p0' ? '1:1' : '0:1' });
+    assert.notStrictEqual(game.phase, 'tel-vote');
+  } finally { game.destroy(); }
+});
+
+test('Fish Tales and Rainy Day Cards don\'t wait for a sleeping phone\'s pick or card', () => {
+  const f = mk('fibbage');
+  try {
+    f.game.start();
+    f.game.phase = 'fib-choose'; f.game.picks = new Map([['p0', 0], ['p1', 0], ['p2', 1]]);
+    f.game.options = [{ text: 'a', authorIds: new Set() }, { text: 'b', authorIds: new Set() }, { text: 'c', authorIds: new Set() }];
+    assert.strictEqual(f.game.choosingDone(), false);
+    doze(f.room);
+    assert.strictEqual(f.game.choosingDone(), true);
+  } finally { f.game.destroy(); }
+  const c = mk('cah');
+  try {
+    c.game.start(); doze(c.room);
+    assert.strictEqual(c.game.phase, 'cah-submit');
+    assert.strictEqual(c.game.cardsIn(), false, 'no card yet');
+    for (const id of ['p0', 'p1', 'p2']) if (id !== c.game.czarId) { assert.strictEqual(c.game.phase, 'cah-submit'); c.game.handleSubmit(id, { cardIndex: 0 }); }
+    assert.notStrictEqual(c.game.phase, 'cah-submit');
+  } finally { c.game.destroy(); }
+});

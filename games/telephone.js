@@ -256,7 +256,7 @@ class TelephoneGame extends BaseGame {
     const author = this.chains[this.revealIndex].entries[i].by;
     this.award(author, FAV_PTS);
     stats.feat(this.room, author, 'favs');
-    if (this.favVoters().every((v) => votes.has(v))) { this.clearTimer(); this.advanceReveal(); } else this.push();
+    if (this.allIn(votes, this.playerIds().filter((v) => !this.favVoters().includes(v)))) { this.clearTimer(); this.advanceReveal(); } else this.push();
   }
 
   advanceReveal() {
@@ -293,7 +293,7 @@ class TelephoneGame extends BaseGame {
     const d = this.drawingList.find((x) => x.key === payload.key);
     if (!d || d.by === id) return;
     this.votes.set(id, d.key);
-    if (this.voters().every((pid) => this.votes.has(pid))) this.finishVote();
+    if (this.allIn(this.votes, this.playerIds().filter((pid) => !this.voters().includes(pid)))) this.finishVote();
     else this.push();
   }
 
@@ -322,10 +322,10 @@ class TelephoneGame extends BaseGame {
       if (this.allIn(this.done)) this.finishStep();
     } else if (this.phase === 'tel-vote') {
       // The last one still to vote left: everyone who can vote has.
-      if (this.voters().every((pid) => this.votes.has(pid))) this.finishVote();
+      if (this.allIn(this.votes, this.playerIds().filter((pid) => !this.voters().includes(pid)))) this.finishVote();
     } else if (this.phase === 'tel-reveal' && this.favOpen) {
       const votes = this.favs[this.revealIndex];
-      if (this.favVoters().every((v) => votes.has(v))) { this.clearTimer(); this.advanceReveal(); }
+      if (this.allIn(votes, this.playerIds().filter((v) => !this.favVoters().includes(v)))) { this.clearTimer(); this.advanceReveal(); }
     }
   }
 

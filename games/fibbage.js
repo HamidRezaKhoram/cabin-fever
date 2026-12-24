@@ -211,7 +211,7 @@ class FibbageGame extends BaseGame {
 
   /** Everyone with a real choice (two options or more that aren't their own lie) has picked. */
   choosingDone() {
-    return this.playerIds().every((id) => this.picks.has(id) || this.options.filter((o) => !o.authorIds.has(id)).length < 2);
+    return this.waitingIds().every((id) => this.picks.has(id) || this.options.filter((o) => !o.authorIds.has(id)).length < 2);
   }
 
   finishChoosing() {

@@ -179,6 +179,12 @@ class CAHGame extends BaseGame {
     this.nextRound();
   }
 
+  /** Every card we're waiting for is on the table (at least one: with none, the clock decides). A phone
+   * that has slept a while isn't waited for. */
+  cardsIn() {
+    return this.submissions.size > 0 && this.allIn(this.submissions, this.czarId ? [this.czarId] : []);
+  }
+
   neededSubmissions() {
     return Math.max(0, this.room.players.size - 1); // everyone except the czar
   }
@@ -204,7 +210,7 @@ class CAHGame extends BaseGame {
       if (!Number.isInteger(idx) || idx < 0 || idx >= hand.length) return;
       const text = hand.splice(idx, 1)[0];
       this.submissions.set(playerId, text);
-      if (this.submissions.size >= this.neededSubmissions()) {
+      if (this.cardsIn()) {
         this.finishSubmitting();
       } else {
         this.push();
@@ -305,7 +311,7 @@ class CAHGame extends BaseGame {
       this.redeal('The Card Czar left — dealing that round again.');
       return;
     }
-    if (this.phase === 'cah-submit' && (this.room.players.size < 2 || this.submissions.size >= this.neededSubmissions())) {
+    if (this.phase === 'cah-submit' && (this.room.players.size < 2 || this.cardsIn())) {
       if (this.room.players.size < 2) this.nextRound(); else this.finishSubmitting();
     } else if (this.phase === 'cah-czar' && this.revealList.every((e) => e.gone)) {
       this.nextRound(); // only the Czar is left with cards to judge: don't make them stare at nothing

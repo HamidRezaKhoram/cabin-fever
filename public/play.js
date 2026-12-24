@@ -460,6 +460,9 @@ socket.on('net:resync', () => {
 socket.on('player:rejoinFailed', () => {
   restoring = false;
   mySeat = null;
+  me = null; state = null; lastHtml = null; lastScreenKey = null;
+  cleanups.forEach((fn) => fn());
+  cleanups = [];
   store('rumpus.seat', null);
   resetJoinBtn();
   showJoin();
@@ -727,6 +730,8 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
 }
 
 let sendSeq = 0;
+/** Until when a "that didn't go" message stays up (other players' updates used to wipe it at once). */
+let bannerUntil = 0;
 /** This page load (submit ids are unique per load). */
 const PAGE = Math.random().toString(36).slice(2, 8);
 /** The last send whose confirmation never came: a re-tap of it reuses its id. @type {{ key: string, sid: string } | null} */
@@ -754,6 +759,13 @@ function unlockSends() {
   tapLocked = [];
   for (const x of /** @type {NodeListOf<HTMLButtonElement>} */ (gameView.querySelectorAll('form button.sent'))) { x.classList.remove('sent'); x.textContent = (x.dataset && x.dataset.label) || 'Send it'; }
 }
+/** Buttons the TV's latest view draws as disabled stay disabled after unlockSends (a 🤯 already given). */
+function lockAsDrawn() {
+  const drawn = /** @type {NodeListOf<HTMLButtonElement>} */ (parseHtml(lastHtml || '').querySelectorAll('[data-send]'));
+  /** @type {NodeListOf<HTMLButtonElement>} */ (gameView.querySelectorAll('[data-send]')).forEach((b, i) => {
+    if (drawn[i] && drawn[i].disabled && drawn[i].dataset.send === b.dataset.send) b.disabled = true;
+  });
+}
 /** Send an answer/tap. The TV confirms it; until then the screen says "Sending…", and if the
  * confirmation never comes (the link dropped) the buttons come back so it can be tapped again.
  * `onResult(ok)` lets a game clear drafts/show success only after the server really took it. */
@@ -761,7 +773,6 @@ function unlockSends() {
 function send(payload, onResult) {
   const seq = ++sendSeq;
   const screen = lastScreenKey;
-  const rev = screenRev;
   let answered = false;
   /** @param {boolean} ok */
   const finish = (ok) => { if (answered) return; answered = true; if (onResult) onResult(ok); };
@@ -795,17 +806,21 @@ function send(payload, onResult) {
     document.body.classList.remove('sending');
     if (screen !== lastScreenKey || ended) return;
     if (!err && res && res.ok) {
+      bannerUntil = 0; // (an older "try again" is settled)
       // Taken, but nothing on the TV's side changed (the same hunch twice, a tap that was a no-op):
       // no new screen state comes, so nothing redraws this screen — its buttons would stay dead (the
       // Snoop lost the once-a-game power). The update, if any, comes before the ack; allow a moment more.
-      if (screenRev === rev) window.setTimeout(() => { if (seq === sendSeq && screen === lastScreenKey && screenRev === rev && !ended) unlockSends(); }, 400);
+      // The same when the new view was patched in place (a vote you can change, one 🤯 of several, "Change
+      // answer"): the patch keeps this tap's lock, so it is lifted here and the TV's view decides.
+      window.setTimeout(() => { if (seq === sendSeq && screen === lastScreenKey && !ended) { unlockSends(); lockAsDrawn(); } }, 400);
       return;
     }
     unlockSends();
     if (window.Rumpus && window.Rumpus.haptic) window.Rumpus.haptic([30, 80, 30]); // it didn't go: a buzz you can feel
     banner.textContent = res && res.rejected ? 'The TV didn\'t take that — try again' : 'That didn\'t reach the TV — tap again';
     banner.hidden = false;
-    setTimeout(() => { if (socket.connected) banner.hidden = true; }, 3000);
+    bannerUntil = Date.now() + 3000;
+    setTimeout(() => { if (socket.connected && Date.now() >= bannerUntil) banner.hidden = true; }, 3050);
   });
 }
 
@@ -839,7 +854,7 @@ function render() {
     return;
   }
 
-  banner.hidden = state.hostConnected !== false;
+  if (state.hostConnected === false || Date.now() >= bannerUntil) banner.hidden = state.hostConnected !== false; // ("didn't take that" stays readable)
   if (state.hostConnected === false) banner.textContent = 'TV disconnected — waiting for it to come back…';
 
   let html;
@@ -915,7 +930,7 @@ function render() {
       }));
     morph(gameView, parsed);
     lastHtml = html;
-    if (tapLocked) for (const x of tapLocked) if (x.isConnected) { x.disabled = true; x.classList.add('sent'); }
+    if (tapLocked) for (const x of tapLocked) if (x.isConnected) x.disabled = true; // (morph keeps the tapped one's ✓)
     for (const sn of sentBefore) {
       if (!sn.btn.isConnected) continue;
       sn.btn.classList.add('sent');
