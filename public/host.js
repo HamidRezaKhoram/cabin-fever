@@ -1014,8 +1014,8 @@ function legacyHost(/** @type {any} */ phase, /** @type {any} */ g) {
   switch (phase) {
     case 'trivia-category':
       return `<p class="round-tag">Category round</p>
-        <h1>${av(g.chooser, 'avatar big bob')} ${esc(g.chooser)} is in last place…</h1>
-        <p class="big-sub">…so they pick the next category! ${T}</p>
+        <h1>${av(g.chooser, 'avatar big bob')} ${esc(g.chooser)} ${g.level ? 'gets the pick!' : 'is in last place…'}</h1>
+        <p class="big-sub">${g.level ? 'All level, so luck chose who picks the category.' : '…so they pick the next category!'} ${T}</p>
         <div class="cat-card">${g.categoryOptions.map((/** @type {any} */ c) => `<div>${esc(c)}</div>`).join('')}</div>`;
     case 'trivia-question':
       return `${roundTag}${g.category ? `<span class="cat-banner">${esc(g.category)}</span>` : ''}<h1 class="prompt">${esc(g.question)}</h1>

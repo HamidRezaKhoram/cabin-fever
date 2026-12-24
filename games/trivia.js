@@ -12,6 +12,7 @@ const { BaseGame } = require('./base');
 const { QUESTIONS } = require('./data/trivia-questions');
 const library = require('./library');
 const flow = require('./flow');
+const house = require('./house');
 
 const QUESTION_MS = parseInt(process.env.RUMPUS_TRIVIA_QUESTION_MS || '20000', 10);
 const REVEAL_MS = parseInt(process.env.RUMPUS_TRIVIA_REVEAL_MS || '8000', 10);
@@ -58,6 +59,8 @@ class TriviaGame extends BaseGame {
     this.categoryAuto = false;
     /** @type {Set<string>} franchises/titles already asked about this game */
     this.usedTopics = new Set();
+    /** @type {Set<string>} question ids already asked (or skipped) this game */
+    this.usedIds = new Set();
     this.poolName = 'trivia';
     /** @type {TriviaQ | null} */
     this.item = null;
@@ -71,10 +74,13 @@ class TriviaGame extends BaseGame {
 
   /** Where the game is, for a TV reload / server restart (core/rooms.js snapshot; todo 2.1). */
   save() {
+    // Answers to the question on screen aren't saved (resume asks it again), so neither are their Double Downs.
+    const doubled = [...this.doubled].filter((id) => this.phase !== 'trivia-question' || !(this.answers.get(id) || {}).double);
     return {
       round: this.round, totalRounds: this.totalRounds, phase: this.phase, question: this.question, category: this.category,
       segmentLeft: this.segmentLeft, categoryOptions: this.categoryOptions, chooserId: this.chooserId,
-      usedCategories: [...this.usedCategories], usedTopics: [...this.usedTopics], doubled: [...this.doubled], streaks: [...this.streaks],
+      usedCategories: [...this.usedCategories], usedTopics: [...this.usedTopics], doubled, streaks: [...this.streaks],
+      usedIds: [...this.usedIds],
     };
   }
   /** Pick a saved game up where it was: a category pick or the current question start again with a
@@ -88,6 +94,7 @@ class TriviaGame extends BaseGame {
     this.segmentLeft = Number(d.segmentLeft) || 0;
     this.usedCategories = new Set(strs(d.usedCategories));
     this.usedTopics = new Set(strs(d.usedTopics));
+    this.usedIds = new Set(strs(d.usedIds));
     this.doubled = new Set(strs(d.doubled));
     this.streaks = new Map(Array.isArray(d.streaks) ? d.streaks.filter((/** @type {any} */ x) => Array.isArray(x) && typeof x[0] === 'string').map((/** @type {any} */ x) => [x[0], Number(x[1]) || 0]) : []);
     const opts = strs(d.categoryOptions);
@@ -123,13 +130,13 @@ class TriviaGame extends BaseGame {
     this.askQuestion();
   }
 
-  // Categories with enough questions for the current 18+ setting.
+  // Categories with enough questions for the current 18+ setting (not what was switched off, banned or retired).
   availableCategories() {
     /** @type {Map<string, number>} */
     const counts = new Map();
     const spicy = this.spicy();
     for (const q of library.load('trivia').all) {
-      if (!q.cat || (q.a && !spicy)) continue;
+      if (!q.cat || (q.a && !spicy) || house.isDisabled('trivia', q.id) || house.isBanned(q) || library.retired('trivia', q.id)) continue;
       counts.set(q.cat, (counts.get(q.cat) || 0) + 1);
     }
     return [...counts.entries()].filter(([, n]) => n >= MIN_PER_CATEGORY).map(([c]) => c);
@@ -178,14 +185,19 @@ class TriviaGame extends BaseGame {
     this.round += 1;
     const spicy = this.spicy();
     const cat = this.category;
-    // Never two questions on the same franchise/title in one game (the pool tags them by topic).
-    const fresh = (/** @type {PoolItem} */ q) => !q.topic || !this.usedTopics.has(String(q.topic));
-    this.question = /** @type {TriviaQ} */ (/** @type {unknown} */ ((cat && library.drawOne('trivia', { spicy, filter: (/** @type {PoolItem} */ q) => q.cat === cat && fresh(q) }))
+    // Never the same question twice in one game, nor two on the same franchise/title (the pool tags them by topic).
+    const fresh = (/** @type {PoolItem} */ q) => !this.usedIds.has(q.id) && (!q.topic || !this.usedTopics.has(String(q.topic)));
+    // A house question whose category is too small to be offered (or has none) may come up in any category:
+    // otherwise it would never be asked.
+    const offered = new Set(cat && library.load('trivia').all.some((q) => q.custom) ? this.availableCategories() : []);
+    const fits = (/** @type {PoolItem} */ q) => q.cat === cat || (!!q.custom && !offered.has(q.cat));
+    this.question = /** @type {TriviaQ} */ (/** @type {unknown} */ ((cat && library.drawOne('trivia', { spicy, filter: (/** @type {PoolItem} */ q) => fits(q) && fresh(q) }))
       || library.drawOne('trivia', { spicy, filter: fresh })
       || library.drawOne('trivia', { spicy })
       || QUESTIONS[this.round % QUESTIONS.length]));
     const tp = /** @type {any} */ (this.question).topic;
     if (tp) this.usedTopics.add(String(tp));
+    if (this.question.id) this.usedIds.add(this.question.id);
     this.segmentLeft -= 1;
     this.poolName = 'trivia';
     this.item = this.question;
@@ -204,20 +216,23 @@ class TriviaGame extends BaseGame {
     return !this.doubled.has(id) && !!p && p.score >= DOUBLE_RISK * this.mult();
   }
 
-  /** @param {string} playerId @param {Record<string, any>} payload */
+  /** `false` = not counted (the phone is told). `payload.q` says which screen the tap was made on: one that
+   * arrives after a skip or the category pick's clock must not answer the question that came next.
+   * @param {string} playerId @param {Record<string, any>} payload @returns {void | false} */
   handleSubmit(playerId, payload) {
-    if (this.destroyed || !this.room.players.has(playerId)) return;
+    if (this.destroyed || !this.room.players.has(playerId)) return false;
+    if (payload.q !== undefined && payload.q !== `${this.phase}.${this.round}.${this.skipSeq || 0}`) return false;
     if (this.phase === 'trivia-category') {
       const c = payload.choice;
-      if (playerId !== this.chooserId || !Number.isInteger(c) || c < 0 || c >= this.categoryOptions.length) return;
+      if (playerId !== this.chooserId || !Number.isInteger(c) || c < 0 || c >= this.categoryOptions.length) return false;
       this.pickCategory(c);
       return;
     }
-    if (this.phase !== 'trivia-question') return;
+    if (this.phase !== 'trivia-question') return false;
     const choice = payload.choice;
     const q = this.question;
-    if (!q || !Number.isInteger(choice) || choice < 0 || choice >= q.choices.length) return;
-    if (this.answers.has(playerId)) return; // one answer each
+    if (!q || !Number.isInteger(choice) || choice < 0 || choice >= q.choices.length) return false;
+    if (this.answers.has(playerId)) return false; // one answer each
     // Double Down (once per game): ×2 if right, −DOUBLE_RISK if wrong.
     // Only with points to cover the risk (a Double Down on 0 points cost nothing, so it was free).
     const double = payload.double === true && this.canDouble(playerId);
@@ -278,6 +293,11 @@ class TriviaGame extends BaseGame {
 
   // --- views ---------------------------------------------------------------
 
+  /** Everyone has the same score (the first category pick): nobody is "in last place". */
+  level() {
+    return new Set([...this.room.players.values()].map((p) => p.score)).size < 2;
+  }
+
   base() {
     const chooser = this.chooserId ? this.room.players.get(this.chooserId) : undefined;
     return {
@@ -303,7 +323,7 @@ class TriviaGame extends BaseGame {
     const q = /** @type {TriviaQ} */ (this.question), rr = this.roundResult || { correct: -1, scored: [] };
     switch (this.phase) {
       case 'trivia-category':
-        return { ...base, categoryOptions: this.categoryOptions.map(prettyCategory) };
+        return { ...base, categoryOptions: this.categoryOptions.map(prettyCategory), level: this.level() };
       case 'trivia-question':
         return {
           ...base,
@@ -335,7 +355,7 @@ class TriviaGame extends BaseGame {
     switch (this.phase) {
       case 'trivia-category':
         return {
-          gameState: { ...base, categoryOptions: this.categoryOptions.map(prettyCategory) },
+          gameState: { ...base, categoryOptions: this.categoryOptions.map(prettyCategory), level: this.level() },
           you: { isChooser: playerId === this.chooserId },
         };
       case 'trivia-question':

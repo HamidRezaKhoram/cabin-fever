@@ -667,14 +667,14 @@ function legacyPlayer(/** @type {any} */ phase, /** @type {any} */ g, /** @type 
   switch (phase) {
     case 'trivia-category':
       if (!you.isChooser) return `<h1>Category round!</h1><p>${esc(g.chooser)} is picking the next category… 🤔</p>`;
-      return `<h1>You're in last place 😅</h1><p>So YOU pick the next category:</p><div class="vote-list fill">` +
-        g.categoryOptions.map((/** @type {any} */ c, /** @type {any} */ i) => `<button class="vote-btn" data-send='{"choice":${i}}'>${esc(c)}</button>`).join('') + '</div>';
+      return `${g.level ? '<h1>It\'s your pick!</h1><p>YOU pick the next category:</p>' : `<h1>You're in last place 😅</h1><p>So YOU pick the next category:</p>`}<div class="vote-list fill">` +
+        g.categoryOptions.map((/** @type {any} */ c, /** @type {any} */ i) => `<button class="vote-btn" data-send='{"choice":${i},"q":"${phase}.${g.round}.${g.skipSeq}"}'>${esc(c)}</button>`).join('') + '</div>';
     case 'trivia-question':
       if (you.answered) return waiting('Locked in');
       return `<p class="round-tag">Round ${g.round} of ${g.totalRounds}</p><h2 class="prompt">${esc(g.question)}</h2>
         ${you.canDouble ? `<button type="button" class="ghost-btn dd-toggle" data-dd aria-pressed="false">🎲 Double Down? ×2 if right · −${you.doubleRisk || 300} if wrong (once per game)</button>` : ''}
         <div class="vote-list fill">` +
-        g.choices.map((/** @type {any} */ c, /** @type {any} */ i) => `<button class="vote-btn" data-send='{"choice":${i}}'>${esc(c)}</button>`).join('') + '</div>';
+        g.choices.map((/** @type {any} */ c, /** @type {any} */ i) => `<button class="vote-btn" data-send='{"choice":${i},"q":"${phase}.${g.round}.${g.skipSeq}"}'>${esc(c)}</button>`).join('') + '</div>';
     case 'trivia-reveal':
       return `<h1>${you.wasCorrect ? 'Nice! ✓' : you.answered ? 'Nope ✗' : 'No answer ⏱'}</h1><p class="prompt">${esc(g.choices[g.correct])}</p>${you.streak > 1 ? `<p class="streak">🔥 ${you.streak} in a row!</p>` : ''}`;
     case 'cah-submit':
