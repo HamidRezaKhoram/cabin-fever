@@ -673,22 +673,44 @@
   });
 
   // ---------------------------------------------------------------- Campfire Consensus
+  /** The answers tapped in this herd call: kept here, so a redraw of the screen can't lose them. @type {{ key: string, picks: Set<number> }} */
+  let herdCall = { key: '', picks: new Set() };
   register('majority', {
-    // Herd call: tap answers on/off locally, then lock the set in.
+    // Herd call: tap answers on/off, then lock the set in. The TV hears every tap too, so what is
+    // tapped counts even when the clock runs out before "Lock in".
     bind(root, api) {
+      const s = api.state || {}, g = s.gameState || {};
+      if (s.phase !== 'mr-herd' || !root.querySelector('.herd-lock')) return;
+      const key = JSON.stringify([s.code, g.round, g.skipSeq, g.prompt, g.answers]);
+      if (herdCall.key !== key) herdCall = { key, picks: new Set((s.you && s.you.draft) || []) }; // (a reloaded page: the TV still knows)
+      const picks = herdCall.picks;
+      const show = () => {
+        root.querySelectorAll('[data-herd]').forEach((/** @type {Element} */ b) => {
+          const on = picks.has(Number(/** @type {HTMLElement} */ (b).dataset.herd));
+          b.setAttribute('aria-pressed', String(on));
+          b.classList.toggle('on', on);
+        });
+        const lock = /** @type {HTMLButtonElement} */ (root.querySelector('.herd-lock'));
+        const n = picks.size;
+        lock.dataset.send = JSON.stringify(n ? { herd: [...picks] } : { none: true });
+        lock.disabled = n === 1; // one answer alone matches nothing: the button says what is missing
+        lock.classList.toggle('none', !n);
+        lock.textContent = n === 0 ? 'None of them match' : n === 1 ? 'Now tap what matches it' : `Lock in: these ${n} match`;
+      };
+      const draft = () => (api.sendFast || api.send)({ herd: [...picks], draft: Date.now() });
       const onClick = (/** @type {Event} */ e) => {
         const b = window.Rumpus.hit(e.target, '[data-herd]');
-        if (!b) return;
-        const on = b.getAttribute('aria-pressed') !== 'true';
-        b.setAttribute('aria-pressed', String(on));
-        b.classList.toggle('on', on);
+        if (!b || root.querySelector('.herd-lock.sent')) return; // (already on its way)
+        const i = Number(b.dataset.herd);
+        if (!picks.delete(i)) picks.add(i);
+        show();
         window.Rumpus.haptic(10);
-        const picked = [...root.querySelectorAll('[data-herd][aria-pressed="true"]')].map((x) => Number(/** @type {HTMLElement} */ (x).dataset.herd));
-        const lock = /** @type {HTMLButtonElement | null} */ (root.querySelector('.herd-lock'));
-        if (lock) { lock.dataset.send = JSON.stringify({ herd: picked }); lock.disabled = !picked.length; }
+        draft();
       };
+      show();
       root.addEventListener('click', onClick);
-      api.onCleanup(() => root.removeEventListener('click', onClick));
+      const again = setInterval(() => { if (picks.size) draft(); }, 1500); // a lost one, or a link that was down
+      api.onCleanup(() => { root.removeEventListener('click', onClick); clearInterval(again); });
     },
     host(s) {
       const g = s.gameState;
@@ -699,7 +721,7 @@
       }
       if (s.phase === 'mr-herd') {
         return `${roundTag(g)}<h1 class="prompt">${esc(g.prompt)}</h1>
-          <p class="big-sub">🐑 The herd call: on your phones, tap every answer that counts as <b>the same herd</b>. ${T}</p>
+          <p class="big-sub">🐑 The herd call: on your phones, tap the answers that mean <b>the same thing</b>. ${T}</p>
           <div class="herd-cards">${(g.answers || []).map((/** @type {string} */ a) => `<span class="herd-card">${esc(a)}</span>`).join('')}</div>
           ${count(g.judgedCount, g.totalPlayers, 'herd calls in')}${waitingRow(g.waitingOn, 'deciding')}`;
       }
@@ -728,14 +750,15 @@
         if (you.herdVoted) return waiting('Herd call in', 'The room decides which answers count as the same…');
         const answers = /** @type {string[]} */ (g.answers || []);
         return `<h2 class="prompt">${esc(g.prompt)}</h2>
-          <p>🐑 Which answers are <b>the herd</b>? Tap every one that means the same thing as the winning answer (a majority decides).</p>
-          <div class="vote-list fill herd-pick">${answers.map((a, i) => `<button type="button" class="vote-btn herd-opt" data-herd="${i}" aria-pressed="false">${esc(a)}${i === you.mine ? ' <small>(yours)</small>' : ''}</button>`).join('')}</div>
-          <button class="wide herd-lock" data-send='{"herd":[]}' disabled>Lock in my herd call</button>`;
+          <p>🐑 Tap the answers that mean <b>the same thing</b>. If most of you agree, they count as one.</p>
+          <div class="vote-list fill herd-pick${answers.length > 4 ? ' many' : ''}">${answers.map((a, i) => `<button type="button" class="vote-btn herd-opt" data-herd="${i}" aria-pressed="false">${esc(a)}${i === you.mine ? ' <small>(yours)</small>' : ''}</button>`).join('')}</div>
+          <button class="wide herd-lock none" data-send='{"none":true}'>None of them match</button>`;
       }
       if (!you.answer) return '<h1>No answer ⏱</h1>'; // (or joined during the reveal)
       return `<h1>${you.matched ? `Matched ${you.matched} other${you.matched === 1 ? '' : 's'}!` : 'All alone ✗'}</h1>
         <p class="prompt">${esc(you.answer)}</p>
-        ${you.bet != null ? `<p>${you.bet === you.matched ? '🎯 Your bet was spot on!' : `You bet ${you.bet}.`}</p>` : ''}`;
+        ${you.bet != null ? `<p>${you.bet === you.matched ? '🎯 Your bet was spot on!' : `You bet ${you.bet}.`}</p>` : ''}
+        ${g.result && g.result.called ? `<p>🐑 ${g.result.matched ? `The room matched: ${esc(g.result.matched)}` : 'Most of you didn\'t agree on a match.'}</p>` : ''}`;
     },
   });
 
