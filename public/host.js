@@ -33,7 +33,7 @@ let pickNext = false;
 /** @type {string | null} */
 let roomCode = null;
 /** Games with French content (others use English question banks). */
-const FRENCH_GAMES = ['quiplash', 'mostlikely', 'majority', 'telephone', 'twotruths', 'minigames', 'looncall', 'lantern'];
+const FRENCH_GAMES = ['quiplash', 'mostlikely', 'majority', 'telephone', 'minigames', 'looncall', 'lantern'];
 document.body.classList.toggle('cb', store('rumpus.cb') === true); // colour-blind palette (this TV)
 document.body.classList.toggle('calm', store('rumpus.calm') === true); // 🕊 calm: no shakes, wipes, flashes (this TV)
 // Test tools (bot players) show with /host?debug=1 or /host?bots=1.
