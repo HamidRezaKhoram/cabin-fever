@@ -115,6 +115,19 @@ class TelephoneGame extends BaseGame {
     return k % 2 === 1 ? 'draw' : 'describe';
   }
 
+  /** This step's own name (across trips and games): the phone's drawing pad and drafts belong to it. */
+  page() { return `${this.seed}-${this.trip}-${this.step}`; }
+
+  /** What a drawer at step k is asked to draw: the chain's last real phrase (never "(no guess)"; a chain
+   * nobody started has its idea). @param {Chain} c @param {number} k */
+  phraseAt(c, k) {
+    for (let i = k - 1; i > 0; i--) if (c.entries[i].type === 'text' && !c.entries[i].auto) return c.entries[i].content;
+    return c.entries[0].content;
+  }
+
+  /** How many of these players are still here (a leaver's answer must not fill a counter). @param {Iterable<string>} ids */
+  hereCount(ids) { return [...ids].filter((id) => this.room.players.has(id)).length; }
+
   // Which chain does seat j work on at step k?
   /** @param {string} id @param {number} [k] @returns {number | null} */
   chainFor(id, k = this.step) {
@@ -165,6 +178,8 @@ class TelephoneGame extends BaseGame {
     if (!['tel-write', 'tel-draw', 'tel-describe'].includes(this.phase)) return;
     if (payload.scribble !== undefined) return this.handleScribble(id, payload.scribble);
     if (this.done.has(id)) return;
+    // A phone that slept wakes up on an old screen and sends that screen's draft: it belongs to another step.
+    if (payload.page !== undefined && payload.page !== this.page()) return false;
     const ci = this.chainFor(id);
     if (ci == null) return;
     const chain = this.chains[ci];
@@ -269,14 +284,16 @@ class TelephoneGame extends BaseGame {
     this.push();
   }
 
+  /** Everyone with a doodle to vote for (never only their own). */
+  voters() { return this.playerIds().filter((pid) => this.drawingList.some((x) => x.by !== pid)); }
+
   /** @param {string} id @param {Record<string, any>} payload */
   handleVote(id, payload) {
     if (this.votes.has(id)) return;
     const d = this.drawingList.find((x) => x.key === payload.key);
     if (!d || d.by === id) return;
     this.votes.set(id, d.key);
-    const canVote = this.playerIds().filter((pid) => this.drawingList.some((x) => x.by !== pid));
-    if (canVote.every((pid) => this.votes.has(pid))) this.finishVote();
+    if (this.voters().every((pid) => this.votes.has(pid))) this.finishVote();
     else this.push();
   }
 
@@ -293,8 +310,7 @@ class TelephoneGame extends BaseGame {
     if (d) {
       stats.feat(this.room, d.by, 'favs');
       const [ci = 0, ei = 0] = d.key.split(':').map(Number);
-      const prev = ei > 0 && this.chains[ci] ? this.chains[ci].entries[ei - 1] : null;
-      const prompt = prev ? prev.content : '';
+      const prompt = ei > 0 && this.chains[ci] ? this.phraseAt(this.chains[ci], ei) : '';
       stats.highlight(this.room, { game: 'Message in a Bottle', prompt: prompt || '', image: d.image, by: this.nick(d.by), note: `best doodle · ${top[1]} vote${top[1] === 1 ? '' : 's'}` });
     }
     this.endTrip();
@@ -306,8 +322,7 @@ class TelephoneGame extends BaseGame {
       if (this.allIn(this.done)) this.finishStep();
     } else if (this.phase === 'tel-vote') {
       // The last one still to vote left: everyone who can vote has.
-      const canVote = this.playerIds().filter((pid) => this.drawingList.some((x) => x.by !== pid));
-      if (canVote.every((pid) => this.votes.has(pid))) this.finishVote();
+      if (this.voters().every((pid) => this.votes.has(pid))) this.finishVote();
     } else if (this.phase === 'tel-reveal' && this.favOpen) {
       const votes = this.favs[this.revealIndex];
       if (this.favVoters().every((v) => votes.has(v))) { this.clearTimer(); this.advanceReveal(); }
@@ -346,7 +361,7 @@ class TelephoneGame extends BaseGame {
         images,
         entryMs: ENTRY_SHOW_MS,
         favOpen: !!this.favOpen,
-        favCount: this.favs ? this.favs[this.revealIndex].size : 0,
+        favCount: this.favs ? this.hereCount(this.favs[this.revealIndex].keys()) : 0,
         favNeeded: this.favOpen ? this.favVoters().length : 0,
       };
     }
@@ -354,14 +369,14 @@ class TelephoneGame extends BaseGame {
       return {
         drawings: this.drawingList.map((d) => ({ key: d.key, image: this.pic(images, d.key, d.image) })),
         images,
-        votedCount: this.votes.size,
-        totalPlayers: this.room.players.size,
+        votedCount: this.hereCount(this.votes.keys()),
+        totalPlayers: this.voters().length,
       };
     }
     return {
       trip: this.trip, trips: this.trips,
       stepType: this.stepType(this.step),
-      submittedCount: this.done.size,
+      submittedCount: this.hereCount(this.done.keys()),
       totalPlayers: this.room.players.size,
       // Who the room is waiting for — shown on the TV so it's never a silent counter.
       waitingOn: this.order.filter((id) => this.room.players.has(id) && !this.done.has(id)).map((id) => this.nick(id)),
@@ -400,7 +415,8 @@ class TelephoneGame extends BaseGame {
       gameState: {
         stepType: this.stepType(this.step),
         step: this.step,
-        prev: prev ? { type: prev.type, content: prev.type === 'drawing' ? this.pic(images, `${ci}:${this.step - 1}`, prev.content) : prev.content } : null,
+        page: this.page(),
+        prev: prev ? { type: prev.type, content: prev.type === 'drawing' ? this.pic(images, `${ci}:${this.step - 1}`, prev.content) : this.phraseAt(this.chains[ci], this.step) } : null,
         images,
       },
       you: { submitted: this.done.has(id), suggestion: this.suggestions.get(id),
