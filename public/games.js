@@ -1479,8 +1479,8 @@
   });
 
   // ---- phone controller: tilt (secure pages) or touch steering (always works)
-  /** @type {{ mode: 'touch' | 'tilt', zero: number[] | null, vec: number[], sentAt: number, sent: string, https: string[] | null, trail: number, n: number }} */
-  const llCtl = { mode: 'touch', zero: null, vec: [0, 0], sentAt: 0, sent: '', https: null, trail: 0, n: 0 };
+  /** @type {{ mode: 'touch' | 'tilt', zero: number[] | null, vec: number[], sentAt: number, sent: string, https: string[] | null, trail: number, n: number, denied: boolean }} */
+  const llCtl = { mode: 'touch', denied: false, zero: null, vec: [0, 0], sentAt: 0, sent: '', https: null, trail: 0, n: 0 };
   /** Send the current vector: at most 15×/s while it changes, and again every 200 ms while it
    * doesn't. Steering goes on the fast channel, where a packet may be lost — the repeat means a lost
    * one (even the last "stop") is put right within 200 ms. `n` rises with every send so the server
@@ -1495,6 +1495,9 @@
     llCtl.n = Math.max(llCtl.n + 1, now);
     send({ tilt: llCtl.vec, n: llCtl.n });
   }
+  const llTiltLabel = () => (llCtl.mode === 'tilt' ? '📱 Tilt on — tap to re-centre' : '📱 Use tilt instead');
+  const llHint = () => (llCtl.mode === 'tilt' ? 'Tilt your phone to glide. Hold it flat to stop.'
+    : llCtl.denied ? 'Your phone turned tilt down. Drag on the circle to steer.' : 'Drag on the circle to steer.');
   const llSecureLink = () => {
     const seat = window.Rumpus.store('rumpus.seat');
     const list = llCtl.https || [];
@@ -1523,7 +1526,7 @@
           <ol class="answers">${r.rows.map((/** @type {any} */ x, /** @type {number} */ i) => `<li class="${(r.top || []).includes(x.nickname) ? 'winner' : ''}">${av(x.nickname)} ${esc(x.nickname)} <span class="votes">+${x.gained}</span></li>`).join('')}</ol>`;
       }
       if (s.phase === 'll-intro') { llTrails = []; llFx = []; window.Rumpus.frame = null; }
-      const strip = (g.boats || []).map((/** @type {{ nickname: string, gained: number }} */ b, /** @type {number} */ i) => `<span class="ll-chip" style="--c:${LL_COLOURS[i % LL_COLOURS.length]}">${av(b.nickname)} ${esc(b.nickname)} <b>${b.gained}</b></span>`).join('');
+      const strip = (g.boats || []).map((/** @type {{ nickname: string, gained: number, gone?: boolean }} */ b, /** @type {number} */ i) => b.gone ? '' : `<span class="ll-chip" style="--c:${LL_COLOURS[i % LL_COLOURS.length]}">${av(b.nickname)} ${esc(b.nickname)} <b>${b.gained}</b></span>`).join('');
       return `${tag}<h1 class="ll-title">${esc(g.sceneName)}</h1><p class="big-sub">${esc(g.rule)} ${s.phase === 'll-play' ? T : ''}</p>
         <canvas class="ll-lake" width="960" height="540"></canvas>
         <div class="ll-strip">${strip}</div>`;
@@ -1545,9 +1548,9 @@
         <p class="ll-you" style="--c:${colour}">⛵ Your boat · <b>${you.gained}</b> pts ${arrow}</p>
         <div class="ll-pad" data-live style="--c:${colour}"><div class="ll-knob"></div></div>
         <div class="ll-modes">
-          ${tiltAvail ? `<button class="ghost-btn" data-ll="tilt">${llCtl.mode === 'tilt' ? '📱 Tilt on — tap to re-centre' : '📱 Use tilt instead'}</button>`
+          ${tiltAvail ? `<button class="ghost-btn" data-ll="tilt">${llTiltLabel()}</button>`
             : link ? `<a class="ghost-btn" href="${esc(link)}">📱 Use tilt (opens the secure link)</a>` : ''}
-          <p class="hint">${llCtl.mode === 'tilt' ? 'Tilt your phone to glide. Hold it flat to stop.' : 'Drag on the circle to steer.'}</p>
+          <p class="hint">${llHint()}</p>
         </div>`;
     },
     bind(root, api) {
@@ -1562,17 +1565,28 @@
       const steer = api.sendFast || api.send;
       const again = setInterval(() => llSend(steer), 100); // the 200 ms repeat (see llSend)
       api.onCleanup(() => clearInterval(again));
+      // The pad goes when the scene ends, and a finger still on it lifts unseen: let go of the steering,
+      // or the boat would set off by itself in the next scene.
+      api.onCleanup(() => { if (llCtl.mode === 'touch') llCtl.vec = [0, 0]; });
+      const btn = root.querySelector('[data-ll="tilt"]'), hint = root.querySelector('.ll-modes .hint');
+      /** The button and the line under it say how you're steering now (not at the next update). */
+      const labels = () => { if (btn) btn.textContent = llTiltLabel(); if (hint) hint.textContent = llHint(); };
       /** @param {PointerEvent} e */
       const fromPointer = (e) => {
         const r = pad.getBoundingClientRect();
         const x = (e.clientX - r.left - r.width / 2) / (r.width / 2), y = (e.clientY - r.top - r.height / 2) / (r.height / 2);
         const m = Math.hypot(x, y);
-        llCtl.mode = 'touch';
+        if (llCtl.mode !== 'touch') { llCtl.mode = 'touch'; labels(); }
         llCtl.vec = m > 1 ? [x / m, y / m] : [x, y];
         show(); llSend(steer);
       };
       pad.addEventListener('pointerdown', (e) => { e.preventDefault(); pad.setPointerCapture(e.pointerId); fromPointer(e); });
-      pad.addEventListener('pointermove', (e) => { if (e.buttons || e.pointerType === 'touch') fromPointer(e); });
+      pad.addEventListener('pointermove', (e) => {
+        if (!e.buttons && e.pointerType !== 'touch') return;
+        // (A finger held down since the last scene reaches this new pad without a pointerdown.)
+        if (!pad.hasPointerCapture(e.pointerId)) pad.setPointerCapture(e.pointerId);
+        fromPointer(e);
+      });
       const stop = () => { if (llCtl.mode === 'touch') { llCtl.vec = [0, 0]; show(); llCtl.sentAt = 0; llSend(steer); } };
       pad.addEventListener('pointerup', stop); pad.addEventListener('pointercancel', stop);
       // Tilt: beta (front/back) and gamma (left/right), relative to how you held it when you turned it on.
@@ -1582,6 +1596,7 @@
         const turn = (screen.orientation && screen.orientation.angle) || 0;
         let gx = e.gamma, by = e.beta;
         if (turn === 90) [gx, by] = [e.beta, -e.gamma]; else if (turn === 270 || turn === -90) [gx, by] = [-e.beta, e.gamma];
+        else if (turn === 180) [gx, by] = [-e.gamma, -e.beta]; // (a tablet held upside down)
         if (!llCtl.zero) llCtl.zero = [gx, by];
         const x = (gx - llCtl.zero[0]) / 25, y = (by - llCtl.zero[1]) / 25;
         const m = Math.hypot(x, y);
@@ -1590,14 +1605,16 @@
       };
       window.addEventListener('deviceorientation', onTilt);
       api.onCleanup(() => window.removeEventListener('deviceorientation', onTilt));
-      const btn = root.querySelector('[data-ll="tilt"]');
       if (btn) btn.addEventListener('click', async () => {
         const DOE = /** @type {any} */ (window.DeviceOrientationEvent);
         if (DOE && typeof DOE.requestPermission === 'function') {
-          try { if ((await DOE.requestPermission()) !== 'granted') return; } catch (err) { return; }
+          let ok = false;
+          try { ok = (await DOE.requestPermission()) === 'granted'; } catch (err) { /* the same as "no" */ }
+          llCtl.denied = !ok;
+          if (!ok) return void labels(); // say so: the tap did nothing you could see
         }
         llCtl.mode = 'tilt'; llCtl.zero = null; // re-centre on the next reading
-        btn.textContent = '📱 Tilt on — tap to re-centre';
+        labels();
       });
       show();
     },

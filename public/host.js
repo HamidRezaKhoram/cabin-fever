@@ -110,7 +110,7 @@ const RULES = {
   cah: ['A Card Czar reads the prompt', 'Everyone plays their worst card', 'The Czar picks a winner — everyone else ❤ a favourite'],
   storm: ['Secret roles: most of you are Cottagers — a few are Raccoons', 'The leader picks a crew; everyone votes; the crew secretly helps or sabotages', 'Most chores done: Cottagers win — unless the Raccoons unmask the Lookout'],
   crush: ['Slip notes to your crushes — phones only', 'Reply, then secretly pick a date', 'It’s a date only if they pick you too'],
-  lantern: ['Tilt your phone to glide (or drag on the circle)', 'Four scenes: fireflies, moonbeam, tag, lily pad, ducklings…', 'One of them: everyone steers the same raft'],
+  lantern: ['Tilt your phone to glide (or drag on the circle)', 'Short scenes: fireflies, moonbeam, tag, lily pad, ducklings…', 'One of them: everyone steers the same raft'],
   deepend: ['Name something in the category: not the obvious thing', 'The rarer your answer, the deeper you dive', 'Off the chart? The judge 🤖 or the room decides if it counts'],
   looncall: ['Listen to the loon\'s call', 'Tap the same rhythm back on your phone', 'Nail it together for IN SYNC bonuses'],
   minigames: ['Quick real-time challenges on your phone', 'Fourteen minis — the rules show before each one', 'Turn on Teams for Red vs Blue!'],
