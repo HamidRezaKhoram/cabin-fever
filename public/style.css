@@ -293,7 +293,9 @@ body.play { min-height: 100vh; padding-bottom: 78px; }
 @keyframes grow { from { transform: scaleX(0); } }
 .clue-list { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
 .clue-list li { background: var(--panel); padding: 12px 14px; display: flex; gap: 10px; align-items: center; animation: pop-in 0.35s steps(10) both; }
-.clue-list .clue { font-size: 34px; color: var(--accent); display: block; }
+.clue-list li > div { flex: 1; min-width: 0; } /* the whole card: every suspicion bar the same length, a long clue stays inside */
+.clue-list .clue { font-size: 34px; color: var(--accent); display: block; overflow-wrap: anywhere; }
+.fit-copy .clue-list .clue { overflow-wrap: normal; } /* (never grown so big that a word breaks) */
 .role { background: var(--panel); padding: 14px; text-align: center; font-size: 26px; margin-bottom: 14px; }
 .role.imposter { background: #3a1222; color: var(--danger); font-family: var(--pixel); font-size: 14px; line-height: 1.6; }
 .role small { color: var(--dim); font-family: var(--body); font-size: 20px; }
