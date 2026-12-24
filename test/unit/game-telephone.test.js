@@ -213,3 +213,24 @@ test('Bottle: 3 to 12 players, 3 trips, someone leaving in each: every chain is 
     });
   }
 });
+
+test('Bottle phone: after "Draw something first" the doodle button says "Float it" again once they draw', () => {
+  /** @type {Record<string, any>} */ const games = {};
+  let empty = true;
+  const Rumpus = { esc: String, av: () => '', scoredList: () => '', signed: String, haptic() {}, clock: { add() {}, on() {} }, register: (/** @type {string} */ id, /** @type {any} */ r) => { games[id] = r; },
+    drawPad: () => ({ isEmpty: () => empty, toDataURL: () => IMG, clear() {} }) };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/games.js'), 'utf8'), { window: { Rumpus }, document: { addEventListener() {}, getElementsByClassName: () => [] }, console, setInterval() {}, clearInterval() {}, setTimeout() {}, clearTimeout() {} });
+  const el = () => ({ textContent: 'Float it', disabled: false, /** @type {Record<string, any>} */ on: {}, addEventListener(/** @type {string} */ t, /** @type {any} */ f) { this.on[t] = f; } });
+  const pad = el(), btn = el();
+  games.telephone.bind({ querySelector: (/** @type {string} */ s) => (s === '#scribble-pad' ? pad : s === '#scribble-send' ? btn : null) }, { state: { gameState: {} }, send() {}, onCleanup() {} });
+  btn.on.click();
+  assert.match(btn.textContent, /Draw something first/);
+  empty = false;
+  if (pad.on.pointerdown) pad.on.pointerdown();
+  assert.strictEqual(btn.textContent, 'Float it');
+});
+
+test('Bottle phone: the emoji bar leaves while drawing (it covered the colours and brushes on a small phone)', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../../public/style.css'), 'utf8');
+  assert.match(css, /body\.play:has\(#pad\) \.react-bar \{ visibility: hidden; \}/);
+});

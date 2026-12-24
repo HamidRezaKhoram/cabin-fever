@@ -353,6 +353,7 @@ body.play { min-height: 100vh; padding-bottom: 78px; }
 body.play { padding-bottom: calc(var(--react-h, 130px) + 28px); }
 .react-bar { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
 body.play.typing .react-bar { visibility: hidden; } /* typing: it would ride up over the Send button (play.js); visibility keeps the measured height */
+body.play:has(#pad) .react-bar { visibility: hidden; } /* phone only: drawing — it covered the colours and brushes (own rule: an unknown :has() drops the whole rule) */
 
 /* ---------- v3: game-feel extras ---------- */
 .now-playing { position: fixed; left: 16px; bottom: 16px; z-index: 48; pointer-events: none; background: rgba(36,31,61,0.95); color: var(--accent2); padding: 8px 14px; font-size: 22px;
@@ -1442,6 +1443,8 @@ body.host .dd-note { font-size: calc(max(28px, 2.6vh) / var(--unzoom75, 1)); }
 .dd-after { animation: pop-in 0.4s steps(12) both; }
 .dd-mine { margin: 8px 0; }
 .dd-vote { margin: 12px 0; }
+.dd-vote .said, .dd-vote .hint { margin: 0 0 4px; }
+.dd-vote .vote-btn[aria-pressed="true"] { background: var(--accent); color: var(--edge); }
 
 /* ---------- Loon Call note highway: notes come towards the hit line (phone: falling; TV: sliding in) ---------- */
 .lc-hwy { display: block; width: min(44vw, 200px); height: 32vh; margin: 8px auto; image-rendering: pixelated; box-shadow: 0 0 0 4px var(--edge); touch-action: none; }

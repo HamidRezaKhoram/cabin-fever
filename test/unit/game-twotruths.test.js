@@ -148,6 +148,20 @@ test('calls picked but not locked in when the clock runs out are sent', () => {
   assert.strictEqual(p.timers.size, 0, 'nothing left running after the screen');
 });
 
+test('someone else\'s calls landing just as the clock hits 0 do not stop yours from going', () => {
+  const p = judging({ endsAt: 1000 }); // (the page's clock says 1000: time is up this very moment)
+  p.tap(); // the last pick, and the redraw it causes
+  p.render(); // the update from another phone's calls
+  assert.strictEqual(p.timers.size, 1, 'still about to send');
+  [...p.timers.values()].forEach((t) => t.fn());
+  assert.deepStrictEqual(p.sent, [{ calls: { a: true } }]);
+  p.render();
+  assert.strictEqual(p.timers.size, 0, 'once is enough');
+  p.state.gameState.endsAt = -500; // 1.5 s ago: the TV has moved on
+  p.render();
+  assert.strictEqual(p.timers.size, 0);
+});
+
 test('nothing picked: nothing is sent when the clock runs out', () => {
   const p = judging({});
   [...p.timers.values()].forEach((t) => t.fn());
