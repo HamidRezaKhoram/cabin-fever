@@ -238,7 +238,7 @@ class TriviaGame extends BaseGame {
     const double = payload.double === true && this.canDouble(playerId);
     if (double) this.doubled.add(playerId);
     this.answers.set(playerId, { choice, answeredAt: Date.now(), double });
-    if (this.answers.size >= this.room.players.size) this.reveal();
+    if (this.allIn(this.answers)) this.reveal();
     else this.push();
   }
 
@@ -286,7 +286,7 @@ class TriviaGame extends BaseGame {
     if (this.room.players.size === 0) return;
     if (this.phase === 'trivia-category' && playerId === this.chooserId) {
       this.pickCategory(this.rng.int(0, this.categoryOptions.length - 1), true);
-    } else if (this.phase === 'trivia-question' && this.answers.size >= this.room.players.size) {
+    } else if (this.phase === 'trivia-question' && this.allIn(this.answers)) {
       this.reveal();
     }
   }

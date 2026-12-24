@@ -154,3 +154,14 @@ test('Storm Watch doesn\'t wait for a sleeping phone\'s accusation', () => {
     assert.strictEqual(game.phase, 'st-final');
   } finally { game.destroy(); }
 });
+
+test('Lakeside Quiz doesn\'t wait for a sleeping phone\'s answer', () => {
+  const { game, room } = mk('trivia');
+  try {
+    game.start();
+    if (game.phase === 'trivia-category') game.handleSubmit(game.chooserId, { choice: 0 });
+    doze(room);
+    for (const id of ['p0', 'p1', 'p2']) game.handleSubmit(id, { choice: 0 });
+    assert.strictEqual(game.phase, 'trivia-reveal');
+  } finally { game.destroy(); }
+});

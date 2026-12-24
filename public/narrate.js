@@ -105,7 +105,7 @@
     trivia: {
       line(s) {
         const g = s.gameState;
-        if (s.phase === 'trivia-category') return `${str(g.chooser) || 'Someone'} is in last place, so they pick the next category. ${either(g.categoryOptions)}`.trim();
+        if (s.phase === 'trivia-category') return `${str(g.chooser) || 'Someone'} ${g.level ? 'gets to pick' : 'is in last place, so they pick'} the next category. ${either(g.categoryOptions)}`.trim();
         if (s.phase === 'trivia-question') return [end(g.question), either(g.choices)].filter(Boolean).join(' ') || null;
         if (s.phase === 'trivia-reveal') {
           const right = arr(g.scored).filter((x) => x.correct).map((x) => x.nickname);

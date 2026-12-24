@@ -263,7 +263,7 @@ class MinigamesGame extends BaseGame {
 
   /** Everyone has a final result (or is out): end early. */
   maybeDone() {
-    if (this.playerIds().every((p) => this.entries.has(p) || this.reactions.has(p) || this.early.has(p))) { this.finish(); return true; }
+    if (this.waitingIds().every((p) => this.entries.has(p) || this.reactions.has(p) || this.early.has(p))) { this.finish(); return true; }
     return false;
   }
 
@@ -354,7 +354,7 @@ class MinigamesGame extends BaseGame {
         this.throws.set(id, used + 1);
         this.lastThrow.set(id, skips);
         this.entries.set(id, (this.entries.get(id) || 0) + skips);
-        if (this.playerIds().every((x) => (this.throws.get(x) || 0) >= 3)) return this.finish();
+        if (this.waitingIds().every((x) => (this.throws.get(x) || 0) >= 3)) return this.finish();
         return this.push();
       }
       case 'spot': {
@@ -541,7 +541,7 @@ class MinigamesGame extends BaseGame {
     // (These count towards the TV's "done" tally too: a leaver's wrong bird read "2/2 spotters".)
     this.early.delete(id); this.swatted.delete(id); this.throws.delete(id);
     if (this.phase !== 'mg-play' || !this.room.players.size) return;
-    if (this.mini === 'skip') { if (this.playerIds().every((x) => (this.throws.get(x) || 0) >= 3)) this.finish(); }
+    if (this.mini === 'skip') { if (this.waitingIds().every((x) => (this.throws.get(x) || 0) >= 3)) this.finish(); }
     else if (!['tug', 'paddle', 'swat'].includes(String(this.mini))) this.maybeDone();
   }
 
