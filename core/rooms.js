@@ -15,6 +15,7 @@ const flow = require('../games/flow');
 const { cleanLook, LOOK_PARTS } = require('../games/avatar-schema');
 const botBrain = require('../games/bot-brain');
 const { NightGame, placePoints } = require('../games/night');
+const { AWAY_MS } = require('../games/base');
 const stats = require('../games/stats');
 const { playOptions, TIMER_SCALES } = require('../games/play-options');
 
@@ -155,6 +156,7 @@ function restoreRooms() {
       if (sp.shy === true) p.shy = true;
       p.dropTimer = setTimeout(() => removePlayer(room, p.id), PLAYER_GRACE_MS);
       if (p.dropTimer.unref) p.dropTimer.unref();
+      markAway(room, p);
       room.players.set(p.id, p);
     }
     // A lineup comes back where it was — the final table too (played everything: the champion
@@ -597,6 +599,7 @@ function closeRoom(room) {
   room.game = null;
   for (const p of room.players.values()) {
     if (p.dropTimer) clearTimeout(p.dropTimer);
+    if (p.awayTimer) clearTimeout(p.awayTimer);
     if (p.botTimer) clearTimeout(p.botTimer);
     if (p.socket && p.socket.connected) {
       p.socket.emit('room:stateUpdate', { code: room.code, phase: 'closed', players: [], gameState: {} });
@@ -665,11 +668,54 @@ function botTick(room, p, speed) {
   }, botBrain.thinkMs(first.kind) / speed);
 }
 
+/** A phone dropped: after AWAY_MS the game stops waiting for it and checks again whether everyone else
+ * is done (onPlayerLeft with nobody's id is that check). @param {Room} room @param {Player} p */
+function markAway(room, p) {
+  p.awayAt = Date.now();
+  if (p.awayTimer) clearTimeout(p.awayTimer);
+  p.awayTimer = setTimeout(() => {
+    p.awayTimer = null;
+    const g = room.game;
+    if (room.closed || p.connected || !g || g.phase === 'gameover') return;
+    if (![...room.players.values()].some((x) => x.connected)) return; // nobody here: the clock runs
+    safely(room, 'player away', () => g.onPlayerLeft(''));
+    broadcast(room);
+  }, AWAY_MS);
+  if (p.awayTimer.unref) p.awayTimer.unref();
+}
+
+/** Fewer phones here means fewer votes needed: a vote that now has its majority passes (it sat at
+ * "2/2" until the clock ran out). @param {Room} room */
+function settleVotes(room) {
+  if (!room.game || room.closed) return;
+  const pace = paceState(room);
+  for (const kind of /** @type {('ready' | 'hurry' | 'skipq' | 'wrap')[]} */ (pace.allowed)) {
+    // (Not "skip this question": that retires it for good, so it takes a tap, not a dropped phone.)
+    if (kind !== 'skipq' && liveVotes(room, kind) >= pace.need) { passVote(room, kind); return; }
+  }
+}
+/** A pace vote passed. @param {Room} room @param {'ready' | 'hurry' | 'skipq' | 'wrap'} kind */
+function passVote(room, kind) {
+  room.pace[kind].clear();
+  const game = room.game;
+  if (!game) return;
+  const tellHost = (/** @type {string} */ type) => room.hostSocket && room.hostSocket.connected && room.hostSocket.emit('room:event', { type });
+  if (kind === 'ready') { tellHost('ready'); safely(room, 'skip', () => game.skip()); }
+  else if (kind === 'hurry') safely(room, 'hurry', () => { if (flow.hurry(game)) tellHost('hurry'); });
+  else if (kind === 'wrap') { tellHost('wrap'); safely(room, 'skip', () => game.skip()); }
+  else if (kind === 'skipq') {
+    if (game.poolName && game.item && game.item.id) library.recordSkip(game.poolName, game.item.id); // retire it
+    tellHost('skipped');
+    safely(room, 'skip question', () => { if (game.skipQuestion) game.skipQuestion(); });
+  }
+}
+
 /** @param {Room} room @param {string} playerId */
 function removePlayer(room, playerId) {
   const p = room.players.get(playerId);
   if (!p) return;
   if (p.dropTimer) clearTimeout(p.dropTimer);
+  if (p.awayTimer) clearTimeout(p.awayTimer);
   if (p.botTimer) clearTimeout(p.botTimer);
   room.players.delete(playerId);
   // The seat's link forgets the room, connected or not: a browser-build link that was stale when its
@@ -683,7 +729,8 @@ function removePlayer(room, playerId) {
     room.game = null;
   } else if (room.game) {
     const g = room.game;
-    safely(room, 'player left', () => g.onPlayerLeft(playerId));
+    // (A finished game is over: Storm Watch re-scored itself and cancelled the lineup's timer.)
+    if (g.phase !== 'gameover') safely(room, 'player left', () => g.onPlayerLeft(playerId));
     // Too few left to play (one player alone answering both sides of their own Quips prompt, a
     // lone Crush player with nobody to write to): the game ends with its standings instead of
     // minutes of rounds nobody can score. `endBelow` (default 2) is set by games that need more.
@@ -692,6 +739,7 @@ function removePlayer(room, playerId) {
     if (room.game === g && g.phase !== 'gameover' && room.players.size < endBelow) safely(room, 'too few players', () => g.gameOver());
   }
   console.log(`[room ${room.code}] player left: ${p.nickname}`);
+  settleVotes(room);
   broadcast(room);
 }
 
@@ -741,6 +789,9 @@ function attachPlayer(room, p, socket) {
   }
   if (p.dropTimer) clearTimeout(p.dropTimer);
   p.dropTimer = null;
+  if (p.awayTimer) clearTimeout(p.awayTimer);
+  p.awayTimer = null;
+  p.awayAt = null;
   p.socket = socket;
   socket.data.lastState = null; // it may have missed updates: send the full view again
   socket.data.images = null; // …and every picture it needs
@@ -990,10 +1041,12 @@ function connection(socket) {
       // (Its own place in the queue doesn't count: a queued phone asking again just refreshes it.)
       const ahead = room.queue ? room.queue.size - (room.queue.has(socket.id) ? 1 : 0) : 0;
       if (room.players.size + ahead >= MAX_PLAYERS) return void socket.emit('player:joinError', { reason: `Room is full (${MAX_PLAYERS} players max).` });
-      if (room.queue && [...room.queue.values()].some((q) => q.socket !== socket && String(q.msg.nickname || '').trim().toLowerCase() === nickname.toLowerCase())) {
+      if (room.queue && [...room.queue.values()].some((q) => q.socket !== socket && !(device && cleanDevice(q.msg.device) === device) && String(q.msg.nickname || '').trim().toLowerCase() === nickname.toLowerCase())) {
         return void socket.emit('player:joinError', { reason: 'That nickname is taken.' });
       }
       if (!room.queue) room.queue = new Map();
+      // The same phone again (reloaded; its old link not noticed as gone yet): the new link takes its place.
+      if (device) for (const [k, q] of room.queue) if (q.socket !== socket && cleanDevice(q.msg.device) === device) { q.socket.data.queuedIn = null; room.queue.delete(k); }
       // In line in another room before (typed a second code): leave that line, or its dead entry kept
       // counting towards "Room is full" there and showed on that TV's list.
       const before = socket.data.queuedIn;
@@ -1048,17 +1101,7 @@ function connection(socket) {
     if (!p || !pace.allowed.includes(kind)) return;
     room.pace[kind].add(p.id);
     if (liveVotes(room, kind) >= pace.need) {
-      room.pace[kind].clear();
-      const game = room.game;
-      const tellHost = (/** @type {string} */ type) => room.hostSocket && room.hostSocket.connected && room.hostSocket.emit('room:event', { type });
-      if (kind === 'ready') { tellHost('ready'); safely(room, 'skip', () => game.skip()); }
-      else if (kind === 'hurry') safely(room, 'hurry', () => { if (flow.hurry(game)) tellHost('hurry'); });
-      else if (kind === 'wrap') { tellHost('wrap'); safely(room, 'skip', () => game.skip()); }
-      else if (kind === 'skipq') {
-        if (game.poolName && game.item && game.item.id) library.recordSkip(game.poolName, game.item.id); // retire it
-        tellHost('skipped');
-        safely(room, 'skip question', () => { if (game.skipQuestion) game.skipQuestion(); });
-      }
+      passVote(room, kind);
     }
     broadcast(room);
   });
@@ -1187,6 +1230,8 @@ function connection(socket) {
       // first timer would remove this player 30 min later, mid-game.
       if (p.dropTimer) clearTimeout(p.dropTimer);
       p.dropTimer = setTimeout(() => removePlayer(room, p.id), PLAYER_GRACE_MS);
+      markAway(room, p);
+      settleVotes(room);
       broadcast(room);
     }
   });
