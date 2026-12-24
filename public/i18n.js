@@ -45,6 +45,7 @@
     'Give a one-word clue — not too obvious, the imposter is listening!': "Donne un indice en un mot — pas trop évident, l'imposteur écoute !",
     'True thing #1': 'Vérité nº 1', 'True thing #2': 'Vérité nº 2', 'Your lie 🤥': 'Ton mensonge 🤥', "It's about you!": "C'est à propos de toi !",
     'Keep a straight face 😐': 'Garde ton sérieux 😐', 'Category round!': 'Manche catégorie !', 'Category round': 'Manche catégorie',
+    "It's your pick!": 'À toi de choisir !', 'YOU pick the next category:': 'C\'est TOI qui choisis la catégorie :',
     "You're in last place 😅": 'Tu es en dernière place 😅', 'So YOU pick the next category:': 'Alors c\'est TOI qui choisis la catégorie :',
     'Nice! ✓': 'Bravo ! ✓', 'Nope ✗': 'Raté ✗', 'No answer ⏱': 'Pas de réponse ⏱', 'You found it! ✓': 'Trouvé ! ✓', 'Fooled ✗': 'Berné ✗', 'All alone ✗': 'Tout seul ✗',
     'Dead heat!': 'Égalité parfaite !', 'Ouch. 💀': 'Aïe. 💀', 'You won the matchup! 🏆': 'Tu as gagné le duel ! 🏆',
