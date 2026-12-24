@@ -37,7 +37,7 @@ const flipAll = (/** @type {any} */ game) => { game.flipAt = Date.now() - 1; gam
 /** The Storm Watch renderer from public/games.js, without a browser. */
 function renderer() {
   /** @type {Record<string, any>} */ const games = {};
-  const Rumpus = { esc: (/** @type {any} */ x) => String(x), av: () => '', signed: String, scoredList: () => '', register: (/** @type {string} */ id, /** @type {any} */ g) => { games[id] = g; }, clock: { add() {}, frame: () => 0 }, sfx: {} };
+  const Rumpus = { esc: (/** @type {any} */ x) => String(x), av: () => '', signed: String, scoredList: () => '', register: (/** @type {string} */ id, /** @type {any} */ g) => { games[id] = g; }, clock: { add() {}, frame: () => 0 }, sfx: {}, haptic() {} };
   const document = { getElementsByClassName: () => [], addEventListener() {}, body: { classList: { contains: () => false } } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/games.js'), 'utf8'), { window: { Rumpus, addEventListener() {} }, document, console, setTimeout, setInterval, navigator: {}, location: { search: '' } });
   return games.storm;
@@ -230,4 +230,38 @@ test('someone (leader, crew, raccoon or anyone) leaves at any point: the game al
       assert.ok(['cottage', 'raccoon'].includes(game.winner));
     });
   }
+});
+
+test('the leader taps one name too many: the phone says the crew is full (the tap looked dead)', () => {
+  const r = renderer();
+  const talk = { phase: 'st-talk', gameState: { choreIndex: 0, leader: 'Bo', crewSize: 2, choreNames: ['x'], event: { name: '', desc: '' }, crew: [] },
+    you: { role: { id: 'cottager', name: 'Cottager', side: 'cottage', desc: '' }, isLeader: true, candidates: ['a', 'b', 'c'].map((id) => ({ id, nickname: id })) } };
+  assert.match(r.player(talk), /data-st-hint>Tap the names/);
+  const hint = { textContent: '' };
+  /** @type {any[]} */ const picks = ['a', 'b', 'c'].map((id) => ({ dataset: { stPick: id }, shaken: false, pressed: '', classList: { remove() {}, add() { picks.find((x) => x.dataset.stPick === id).shaken = true; } }, setAttribute(/** @type {string} */ _k, /** @type {string} */ v) { this.pressed = v; }, addEventListener(/** @type {string} */ _e, /** @type {() => void} */ fn) { this.tap = fn; } }));
+  r.bind({ querySelectorAll: (/** @type {string} */ q) => (q === '[data-st-pick]' ? picks : []), querySelector: (/** @type {string} */ q) => (q === '[data-st-hint]' ? hint : null) }, { state: talk, send() {} });
+  for (const b of picks) b.tap();
+  assert.match(hint.textContent, /crew is full/);
+  assert.deepStrictEqual(picks.map((b) => [b.pressed, b.shaken]), [['true', false], ['true', false], ['false', true]]);
+  picks[0].tap(); picks[2].tap();
+  assert.match(hint.textContent, /Tap the names/);
+  assert.deepStrictEqual(picks.map((b) => b.pressed), ['false', 'true', 'true']);
+});
+
+test('a snoop that comes after the crew was sent is turned down, and the power is kept', () => withGame(6, {}, ({ game }) => {
+  game.start(); game.nextChore();
+  const snoop = [...game.roles].find(([, r]) => r === 'snoop')[0];
+  const crew = game.playerIds().filter((/** @type {string} */ id) => id !== snoop).slice(0, 2);
+  toCrew(game, crew);
+  game.playChore(); flipAll(game); game.phase = 'st-vote';
+  assert.strictEqual(game.handleSubmit(snoop, { snoop: crew[0] }), false);
+  assert.ok(!game.used.has(snoop));
+}));
+
+test('phone buttons: no blanket minimum height beats the big ones (the 46vh TAP button was 65 px)', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../../public/style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const blanket = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel, body]) => /#game-view (button|select)\s*(,|$)/.test(sel.trim()) && /min-height/.test(body));
+  assert.deepStrictEqual(blanket.map((m) => m[1].trim()), []);
+  for (const c of ['mg-big', 'storm-rolecard', 'spot-btn']) assert.match(css, new RegExp(`body\\.play \\.${c} \\{ min-height`), c);
+  assert.match(css, /body\.play \.vote-btn\[aria-pressed="true"\] \{ background/, 'a picked hunch looks picked');
 });

@@ -177,6 +177,7 @@ testing tools: `docs/design/testing-and-bots.md`. The short version:
   was redrawn under the finger, up to 24 px of roll counts, a scroll or a press begun on the last question never
   answers. An answer whose confirmation is lost, or tapped during a blip, goes again by itself with the same id (15 s).
   `test/ui/press.js` (held, rolling fingers: `test/kit/finger.js`) checks it; the touch bots tap too fast to.
+  `test/ui/pads.js`: on a 360×640 phone every real-time pad is whole, above the emoji bar and big; a new event needs a line there.
 - **Keyboard + Send**: a touch on a form's submit button while its field has focus submits on pointerdown
   (and swallows the click that follows); the emoji bar hides while typing (`body.typing`); the page keeps
   room under the bar for its measured height (`--react-h`). iPhone haptics (`haptic` → hidden switch)
