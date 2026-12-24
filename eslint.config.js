@@ -45,7 +45,7 @@ module.exports = [
   // Type-aware: browser pages (TV and phone share files, so both projects are listed).
   {
     files: ['public/**/*.js'],
-    ignores: ['public/sw.js', 'public/tts-worker.js', 'public/judge-worker.js', 'public/judge-core.js'],
+    ignores: ['public/sw.js', 'public/tts-worker.js', 'public/judge-worker.js', 'public/robot-worker.js', 'public/judge-core.js'],
     languageOptions: {
       sourceType: 'script', globals: { ...globals.browser, io: 'readonly' },
       parser: tseslint.parser,
@@ -72,9 +72,9 @@ module.exports = [
     languageOptions: { sourceType: 'script', globals: { ...globals.serviceworker, __FILES__: 'readonly', __MEDIA__: 'readonly', __PHONE__: 'readonly', __SIZES__: 'readonly', AbortController: 'readonly' } },
     rules: COMMON,
   },
-  // The narrator's voice worker: an ES module in a worker scope (loads the Kokoro build at runtime).
+  // The narrator's voice workers: ES modules in a worker scope (Kokoro, loaded at runtime; espeak-ng).
   {
-    files: ['public/tts-worker.js'],
+    files: ['public/tts-worker.js', 'public/robot-worker.js'],
     languageOptions: { sourceType: 'module', globals: globals.worker },
     rules: COMMON,
   },

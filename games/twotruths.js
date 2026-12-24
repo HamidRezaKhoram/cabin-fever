@@ -15,7 +15,7 @@ const { BaseGame, answerText } = require('./base');
 
 const WRITE_MS = parseInt(process.env.RUMPUS_TT_WRITE_MS || '55000', 10);
 const JUDGE_MS = parseInt(process.env.RUMPUS_TT_JUDGE_MS || '35000', 10);
-const STEP_MS = parseInt(process.env.RUMPUS_TT_STEP_MS || '3200', 10);
+const STEP_MS = parseInt(process.env.RUMPUS_TT_STEP_MS || '5000', 10) /* long enough to read one out */;
 const RIGHT = 100, FOOLED = 50;
 
 const BUILTIN = [
