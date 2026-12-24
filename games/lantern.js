@@ -26,6 +26,9 @@ const MOON_R = 26, MOON_PTS_PER_S = 10;
 const RAFT_R = 14, RAFT_ACCEL = 0.3, LANTERN_PTS = 30, ROCKS = 5;
 const FREE_PTS_PER_S = 6, TAG_IMMUNE = 30;                 // tag: points while you're not "it"; no tag-backs for 1 s
 const PAD_START = 82, PAD_END = 26, PAD_PTS_PER_S = 5, PAD_SURVIVOR = 60;
+/** Ducklings keep this far from the shore: room for a boat to get behind one (a boat's own margin + where
+ * they touch). Any nearer, and one nudged to the shore could never be pushed out again. */
+const DUCK_SHORE = 20;
 const DUCK_R = 5, DUCKS = 5, NEST_R = 20, DUCK_PTS = 40;
 
 /** @typedef {'fireflies' | 'moonbeam' | 'raft' | 'tag' | 'sumo' | 'herd'} SceneId */
@@ -77,8 +80,8 @@ function stepBody(b, tilt, accel, r) {
 /** Equal-mass elastic bump between two circles; returns true if they touched. @param {Body} a @param {Body} b @param {number} r */
 function collide(a, b, r) {
   const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
-  if (d >= 2 * r || d === 0) return false;
-  const nx = dx / d, ny = dy / d;
+  if (d >= 2 * r) return false;
+  const nx = d ? dx / d : 1, ny = d ? dy / d : 0; // (on the very same spot, in a corner: part sideways)
   const push = (2 * r - d) / 2;
   a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
   const rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
@@ -186,7 +189,8 @@ class LanternGame extends BaseGame {
     this.ducks = this.scene === 'herd' ? Array.from({ length: DUCKS }, () => this.duckAtShore()) : [];
     this.result = null;
     this.phase = 'll-intro';
-    this.setTimer(INTRO_MS, () => this.play(), false);
+    // (The TV's title card covers the first 4 s of the game: the first rule needs its own time after it.)
+    this.setTimer(this.round === 1 ? INTRO_MS * 2 : INTRO_MS, () => this.play(), false);
     this.push();
   }
 
@@ -247,8 +251,8 @@ class LanternGame extends BaseGame {
   duckAtShore() {
     const side = this.rng.int(0, 3);
     const t = this.rnd();
-    const x = side === 0 ? 12 : side === 1 ? W - 12 : 20 + t * (W - 40);
-    const y = side === 2 ? 12 : side === 3 ? H - 12 : 20 + t * (H - 40);
+    const x = side === 0 ? DUCK_SHORE : side === 1 ? W - DUCK_SHORE : 20 + t * (W - 40);
+    const y = side === 2 ? DUCK_SHORE : side === 3 ? H - DUCK_SHORE : 20 + t * (H - 40);
     return { x, y, vx: 0, vy: 0, last: null };
   }
 
@@ -287,6 +291,9 @@ class LanternGame extends BaseGame {
       else if (this.scene === 'tag') this.tickTag();
       else if (this.scene === 'sumo') this.tickSumo();
       else this.tickHerd();
+      // A bump at the shore can push a boat (or a duckling) past it: keep them on the water.
+      for (const [, b] of list) { b.x = clamp(b.x, BOAT_R, W - BOAT_R); b.y = clamp(b.y, BOAT_R, H - BOAT_R); }
+      for (const d of this.ducks) { d.x = clamp(d.x, DUCK_SHORE, W - DUCK_SHORE); d.y = clamp(d.y, DUCK_SHORE, H - DUCK_SHORE); }
     }
     this.frame(this.frameData());
     // At most ~4 updates a second while playing (catches can come every tick; the TV draws the
@@ -326,7 +333,7 @@ class LanternGame extends BaseGame {
     this.moon.x = W / 2 + Math.sin(t * 0.37) * 110;
     this.moon.y = H / 2 + Math.sin(t * 0.53 + 1) * 50;
     for (const [id, b] of this.boats) {
-      if (Math.hypot(b.x - this.moon.x, b.y - this.moon.y) > this.moon.r) continue;
+      if (!this.live(id) || Math.hypot(b.x - this.moon.x, b.y - this.moon.y) > this.moon.r) continue; // (a sleeping phone earns nothing)
       const a = (this.acc.get(id) || 0) + MOON_PTS_PER_S / 30;
       const whole = Math.floor(a);
       this.acc.set(id, a - whole);
@@ -383,7 +390,7 @@ class LanternGame extends BaseGame {
     const nest = { x: W / 2, y: H / 2 };
     for (const d of this.ducks) {
       // Ducklings drift a little on their own, and get pushed by boats.
-      stepBody(d, zero, 0, DUCK_R);
+      stepBody(d, zero, 0, DUCK_SHORE);
       d.vx *= 0.97; d.vy *= 0.97;
       for (const [id, b] of this.boats) {
         if (collide(b, d, (BOAT_R + DUCK_R) / 2)) { d.last = id; d.vx += b.vx * 0.3; d.vy += b.vy * 0.3; }
@@ -496,7 +503,7 @@ class LanternGame extends BaseGame {
   hostView() {
     return {
       ...this.sceneView(),
-      boats: this.order.map((id) => ({ nickname: this.nick(id), gained: this.gained.get(id) || 0 })),
+      boats: this.order.map((id) => ({ nickname: this.nick(id), gained: this.gained.get(id) || 0, gone: !this.room.players.has(id) })),
       haul: this.raftHaul,
       result: this.phase === 'll-result' ? this.result : null,
     };
