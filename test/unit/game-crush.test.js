@@ -173,35 +173,9 @@ function screen(/** @type {any} */ state) {
 }
 const MINGLE = { phase: 'cr-mingle', gameState: { evening: 1, targets: [{ id: 'b', nickname: 'Ben' }] }, you: { notesLeft: 3, notesMax: 3, cards: ['one'], inbox: [], outbox: [] } };
 const REPLY = () => ({ phase: 'cr-reply', gameState: { evening: 1, targets: [] }, you: { cards: [], replyEmoji: ['😍'], replyCards: ['ok'], replyMax: 60, outbox: [], inbox: [{ id: 1, from: 'Ben', text: 'hi', reply: null }, { id: 2, from: 'Cat', text: 'yo', reply: null }] } });
-const BEN = { is: '[data-cr-to]', dataset: { crTo: 'b' } }, LINE = { is: '.crush-card', dataset: { text: 'one' } }, EMOJI = { is: '.crush-emo', dataset: {} };
+const BEN = { is: '[data-cr-to]', dataset: { crTo: 'b' } };
 
-test('phone: a double tap on a person doesn\'t send them the line that comes up under the finger', () => {
-  const p = screen(MINGLE);
-  p.click(BEN);
-  p.clock.now += 180; p.click(LINE);
-  assert.deepStrictEqual(p.sent, []);
-  p.click({ is: '[data-cr-to=""]', dataset: { crTo: '' } });
-  assert.match(p.html(), /crush-to-line/, 'nor does it hit "← change" and close the page it just opened');
-  p.clock.now += 400; p.click(LINE);
-  assert.strictEqual(p.sent.length, 1, 'a line tapped on purpose goes');
-  const q = screen(MINGLE);
-  q.click(BEN);
-  q.clock.now += 180; q.click({ ...LINE, x: 220 });
-  assert.strictEqual(q.sent.length, 1, 'so does a quick tap somewhere else (it did nothing)');
-});
-
-test('phone: a double tap on one emoji answers one note, not the next one too', () => {
-  const state = REPLY(), p = screen(state);
-  p.clock.now += 2000;
-  assert.strictEqual(p.click(EMOJI), true);
-  state.you.inbox[0].reply = /** @type {any} */ ('😍'); p.html(); // the TV took it: Cat's note is up
-  p.clock.now += 180;
-  assert.strictEqual(p.click(EMOJI), false, 'the second half of the double tap');
-  p.html(); // (an unrelated redraw doesn't start the wait again)
-  p.clock.now += 200;
-  assert.strictEqual(p.click(EMOJI), true);
-});
-
+// (Double taps: play.js, checked with a real finger in test/ui/press.js.)
 test('phone: a note or reply of only spaces is shaken back, not ignored', () => {
   const p = screen(MINGLE);
   p.click(BEN);

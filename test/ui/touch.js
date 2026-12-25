@@ -42,7 +42,16 @@ const { check, errors } = t;
 function installProbe() {
   const w = /** @type {any} */ (window);
   if (w.__bot) return;
-  const bot = w.__bot = { mut: 0, out: 0, refused: [], sent: [] };
+  const bot = w.__bot = { mut: 0, out: 0, refused: [], sent: [], touches: [] };
+  // The last touches as the page got them: a tap that does nothing says where it was lost.
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'click']) window.addEventListener(type, (e) => {
+    const el = e.target instanceof Element ? e.target.closest('button') || e.target : null;
+    const note = { t: Math.round(performance.now()), type: type + (e.isTrusted ? '' : ' (ours)'), x: Math.round(e.clientX), y: Math.round(e.clientY), on: el ? (el.textContent || '').trim().slice(0, 18) : '', stopped: false };
+    const stop = e.stopPropagation.bind(e);
+    e.stopPropagation = () => { note.stopped = true; stop(); };
+    bot.touches.push(note);
+    if (bot.touches.length > 12) bot.touches.shift();
+  }, true);
   const gv = document.getElementById('game-view');
   /** Class names that matter for a screen state change (the generic tap squish is feedback, not state). */
   const stateClass = (/** @type {string | null} */ v) => (v || '').split(/\s+/).filter((c) => c && c !== 'tap').sort().join(' ');
@@ -361,7 +370,10 @@ function plan() {
     for (;;) {
       const now = await probe(page);
       if (now.out > before.out || now.mut > before.mut) return now;
-      if (Date.now() - t0 > 1500) throw new Error(`a tap did nothing: ${what} (no screen change, nothing sent)`);
+      if (Date.now() - t0 > 1500) {
+        const touches = await page.evaluate(() => { const b = /** @type {any} */ (window).__bot; return b.touches.map((/** @type {any} */ x) => `${x.t} ${x.type} ${x.x},${x.y} "${x.on}"${x.stopped ? ' STOPPED' : ''}`).join('\n    '); });
+        throw new Error(`a tap did nothing: ${what} (no screen change, nothing sent)\n    ${touches}`);
+      }
       await page.waitForTimeout(100);
     }
   };

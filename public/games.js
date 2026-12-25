@@ -1060,13 +1060,6 @@
   let crLast = null;
   let crKey = '';
   let crSending = false;
-  /** When this screen last put new things to tap under the finger, where that tap was, and the note shown for a reply. */
-  let crShown = 0;
-  let crTapAt = [0, 0];
-  /** @type {number | null} */
-  let crOpen = null;
-  /** A double tap's second half lands on whatever the first one brought up: it isn't an answer to it. */
-  const CR_DOUBLE_MS = 350;
   /** The night's three steps, with the current one lit. @param {number} at 0 notes, 1 replies, 2 dates */
   const crSteps = (at) => `<ol class="crush-steps">${['💌 Notes', '✍️ Replies', '🌙 Date'].map((t, i) => `<li class="${i === at ? 'on' : i < at ? 'done' : ''}">${t}</li>`).join('')}</ol>`;
   /** "2 of 3" as pips. @param {number} left @param {number} max */
@@ -1122,7 +1115,6 @@
           return crSteps(1) + crTodo(you.inbox.length ? `✓ All ${you.inbox.length} answered<br><small>Next: pick your date</small>` : 'Nobody wrote to you tonight 😢<br><small>Watch for replies to your notes below</small>') + outbox;
         }
         const n = open[0];
-        if (n.id !== crOpen) { crOpen = n.id; crShown = Date.now(); }
         return `${crSteps(1)}${crTodo(`✍️ Notes to answer: <b>${open.length}</b> <small>(${you.inbox.length - open.length} of ${you.inbox.length} done)</small>`)}
           <div class="crush-note crush-open"><b>${av(n.from, 'avatar')} ${esc(n.from)} wrote:</b><p class="prompt">“${esc(n.text)}”</p></div>
           <p class="hint">Your reply goes only to ${esc(n.from)}. Tap one, or write your own:</p>
@@ -1160,18 +1152,10 @@
           api.rerender();
         });
       };
-      // Before play.js sees the tap: a double tap on one emoji answered the next note too, and one on a
-      // person sent them the line that came up under the finger, or hit "← change" and closed the page again.
-      const onDouble = (/** @type {Event} */ e) => {
-        const m = /** @type {MouseEvent} */ (e), was = crTapAt;
-        crTapAt = [m.clientX, m.clientY];
-        // Only the same spot: a quick tap somewhere else is meant (it did nothing).
-        if (Date.now() - crShown < CR_DOUBLE_MS && Math.hypot(m.clientX - was[0], m.clientY - was[1]) < 30 && window.Rumpus.hit(e.target, '.crush-card, [data-cr-to=""], .crush-emo, .crush-replies [data-send]')) e.stopPropagation();
-      };
       const onClick = (/** @type {Event} */ e) => {
         if (crSending) return;
         const to = window.Rumpus.hit(e.target, '[data-cr-to]');
-        if (to) { crTo = to.dataset.crTo || null; crLast = null; crShown = Date.now(); window.Rumpus.haptic(10); api.rerender(); return; }
+        if (to) { crTo = to.dataset.crTo || null; crLast = null; window.Rumpus.haptic(10); api.rerender(); return; }
         const card = window.Rumpus.hit(e.target, '.crush-card');
         if (card) { window.Rumpus.haptic(12); sendNote(card.dataset.text || '', () => card.classList.add('sent'), () => card.classList.remove('sent')); }
       };
@@ -1198,10 +1182,9 @@
           });
         }
       };
-      root.addEventListener('click', onDouble, true);
       root.addEventListener('click', onClick);
       root.addEventListener('submit', onSubmit);
-      api.onCleanup(() => { root.removeEventListener('click', onDouble, true); root.removeEventListener('click', onClick); root.removeEventListener('submit', onSubmit); });
+      api.onCleanup(() => { root.removeEventListener('click', onClick); root.removeEventListener('submit', onSubmit); });
     },
   });
 

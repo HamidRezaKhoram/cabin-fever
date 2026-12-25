@@ -52,11 +52,20 @@ const say = (ok, what) => { if (!ok) bad++; console.log(`  ${ok ? '✔' : '✖'}
   await start('majority', G); await type(); await f.press(G, { ms: 70 });
   await p.waitForSelector('.bet-btn', { timeout: 3000 }).catch(() => {});
   // (However long the TV took to show the next screen here, the second tap is 0.1 s after the first.)
-  await p.evaluate(() => new Function('lastTouch.at = Date.now() - 100')());
+  await p.evaluate(() => new Function('lastTouch.at = performance.now() - 100')());
   await f.tapAgain({ ms: 70 }); await human.sleep(400);
   { const s = await subs(); say(s.length === 1 && /text/.test(s[0]), `a double tap on Send places no bet (${s.join(' ')})`); }
   await f.press(p.locator('.bet-btn').first(), { ms: 90 }); await human.sleep(350);
   { const s = await subs(); say(s.length === 1 && /bet/.test(s[0]), 'and the bet tapped after it counts'); }
+  // Cottage Crush: a double tap on a person doesn't send them the line that comes up there; a quick tap elsewhere counts.
+  const LINE = '.crush-card', WHO = '[data-cr-to]:not([data-cr-to=""])', ago = () => p.evaluate(() => new Function('lastTouch.at = performance.now() - 100')());
+  await start('crush', WHO); await f.press(WHO, { ms: 70 }); await p.waitForSelector(LINE);
+  const under = await f.under(); await ago(); await f.tapAgain({ ms: 70 }); await human.sleep(400);
+  say(!(await subs()).length && !!(await p.$(LINE)), `a double tap on a person sends nothing and stays on their page (under the finger: ${under})`);
+  await f.press(p.locator(LINE).last(), { ms: 90 }); await human.sleep(400);
+  say((await subs()).length === 1, 'and the line tapped after it goes');
+  await p.waitForSelector(WHO); await f.press(WHO, { ms: 70 }); await p.waitForSelector(LINE); await ago(); await f.press(p.locator(LINE).last(), { ms: 90 }); await human.sleep(400);
+  say((await subs()).length === 1, 'a quick tap somewhere else counts');
   // The link drops, the player taps, the link comes back: the answer goes by itself.
   await start('mostlikely', V); await p.evaluate(() => { const s = new Function('return socket')(); s.io.engine.close(); }); await f.press(V, { ms: 120 });
   await p.waitForFunction(() => /Vote cast|Vote in/.test(document.getElementById('game-view').textContent), null, { timeout: 12000 }).then(() => say(true, 'a tap during a blip arrives by itself'), () => say(false, 'a tap during a blip arrives by itself'));

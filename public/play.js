@@ -289,11 +289,11 @@ let press = null;
 /** A press already turned into a click: the browser's own late one is dropped. */
 let pressDoneAt = 0;
 let ourClick = false;
-/** The last touch that sent something. The second half of a double tap lands on the NEXT screen, on whatever button is
+/** The last touch on a button. The second half of a double tap lands on the NEXT screen, on whatever button is
  * there now: it placed a bet nobody chose. Nobody reads a new screen this fast. */
 const DOUBLE_TAP_MS = 280;
-/** @type {{ sig: string, screen: string | null, x: number, y: number, at: number, seq: number } | null} */
-let lastTouch = null;
+/** @type {{ sig: string, screen: string | null, x: number, y: number, at: number } | null} */
+let lastTouch = null; // (at: the finger's own time, so a phone that is slow to react doesn't shorten the gap)
 /** What a button is, whatever it looks like now. @param {Element} el */
 const buttonSig = (el) => [...el.attributes].filter((a) => !LOOKS.test(a.name)).map((a) => `${a.name}=${a.value}`).join(' ');
 /** @param {string} sig */
@@ -315,17 +315,17 @@ document.addEventListener('pointerdown', (e) => {
   if (!btn || btn.disabled || sendPress) return; // (Send with the keyboard open has its own way, above)
   const sig = buttonSig(btn);
   const again = lastTouch;
-  if (again && sendSeq > again.seq && (sig !== again.sig || lastScreenKey !== again.screen) && Date.now() - again.at < DOUBLE_TAP_MS && Math.hypot(e.clientX - again.x, e.clientY - again.y) < 30) { pressDoneAt = Date.now(); return; }
+  if (again && (sig !== again.sig || lastScreenKey !== again.screen) && e.timeStamp - again.at < DOUBLE_TAP_MS && Math.hypot(e.clientX - again.x, e.clientY - again.y) < 30) { pressDoneAt = Date.now(); return; }
   press = { btn, sig, nth: sameButtons(sig).indexOf(btn), screen: lastScreenKey, id: e.pointerId, x: e.clientX, y: e.clientY, up: 0 };
 });
 // (Capture: noted before the press sends, whichever way it does.)
-/** @type {{ sig: string, screen: string | null, seq: number } | null} */
+/** @type {{ sig: string, screen: string | null } | null} */
 let touching = null;
 document.addEventListener('pointerdown', (e) => {
   const btn = e.pointerType === 'touch' && e.target instanceof Element ? e.target.closest('button') : null;
-  touching = btn ? { sig: buttonSig(btn), screen: lastScreenKey, seq: sendSeq } : null;
+  touching = btn ? { sig: buttonSig(btn), screen: lastScreenKey } : null;
 }, true);
-document.addEventListener('pointerup', (e) => { if (touching) lastTouch = { ...touching, x: e.clientX, y: e.clientY, at: Date.now() }; touching = null; }, true);
+document.addEventListener('pointerup', (e) => { if (touching) lastTouch = { ...touching, x: e.clientX, y: e.clientY, at: e.timeStamp }; touching = null; }, true);
 document.addEventListener('pointermove', (e) => { if (press && press.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > SEND_SLOP) press = null; }, { passive: true });
 document.addEventListener('pointercancel', (e) => { if (press && press.id === e.pointerId) press = null; }); // it became a scroll
 document.addEventListener('pointerup', (e) => {
