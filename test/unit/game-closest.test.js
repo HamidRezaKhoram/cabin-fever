@@ -177,9 +177,9 @@ test('a guess on its way while the room skips the question is not counted on the
   try {
     game.start();
     game.skipQuestion();
-    assert.strictEqual(game.handleSubmit('p0', { number: '1912' }, { at: Date.now() - 80 }), false);
+    assert.strictEqual(game.handleSubmit('p0', { number: '1912' }, { skip: 0 }), false);
     assert.strictEqual(game.guesses.size, 0, 'the new question is still open for them');
-    assert.notStrictEqual(game.handleSubmit('p0', { number: '7' }, { at: game.skippedAt + 1500 }), false);
+    assert.notStrictEqual(game.handleSubmit('p0', { number: '7' }, { skip: 1 }), false);
     assert.strictEqual(game.guesses.get('p0'), 7);
   } finally { game.destroy(); }
 });

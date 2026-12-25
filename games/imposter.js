@@ -102,7 +102,7 @@ class ImposterGame extends BaseGame {
     this.push();
   }
 
-  /** @param {string} id @param {Record<string, any>} payload @param {{ at: number | null }} [meta] @returns {boolean | void} `false` = turned down */
+  /** @param {string} id @param {Record<string, any>} payload @param {{ at?: number | null, skip?: number | null }} [meta] @returns {boolean | void} `false` = turned down */
   handleSubmit(id, payload, meta) {
     if (this.phase === 'imp-clue') {
       if (this.clues.has(id)) return;
@@ -201,7 +201,6 @@ class ImposterGame extends BaseGame {
       // anything half-typed for the old word (skipSeq makes them redraw; pace votes start over).
       this.clearTimer();
       this.skipSeq = (this.skipSeq || 0) + 1;
-      this.skippedAt = Date.now();
       this.round -= 1;
       this.nextRound();
       return;

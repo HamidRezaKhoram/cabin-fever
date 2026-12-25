@@ -1201,11 +1201,12 @@ function connection(socket) {
     if (sid && p.lastSid === sid && p.lastGame === game) return void (typeof ack === 'function' && ack(p.lastOk ? { ok: true } : { ok: false, rejected: true }));
     // When the phone sent it, on the synced clock (reaction minis use it, within limits).
     const at = msg && Number.isFinite(msg.at) ? Number(msg.at) : null;
+    const skip = msg && Number.isInteger(msg.skip) ? Number(msg.skip) : null; // (the question it was made for: madeBeforeSkip)
     // A game says `false` when it turned the answer down (empty, a duplicate, the wrong prompt): the
     // phone gets its form back instead of a "✓ Sent" for something that was never counted.
     // (If the game throws, the answer wasn't taken either: no "✓ Sent" for it.)
     let taken = false;
-    safely(room, 'answer', () => { taken = game.handleSubmit(socket.data.playerId, payload, { at }) !== false; });
+    safely(room, 'answer', () => { taken = game.handleSubmit(socket.data.playerId, payload, { at, skip }) !== false; });
     if (sid) { p.lastSid = sid; p.lastOk = taken; p.lastGame = game; }
     if (typeof ack === 'function') ack(taken ? { ok: true } : { ok: false, rejected: true });
   });

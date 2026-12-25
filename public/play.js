@@ -854,6 +854,8 @@ function send(payload, onResult) {
   const sid = retry && retry.key === key ? retry.sid : `${DEVICE}:${PAGE}:${seq}`;
   retry = null;
   const at = window.Rumpus && window.Rumpus.time ? window.Rumpus.time.now() : Date.now();
+  // Which question it was made for: one on its way while the room skips must not count on the next.
+  const skip = state && state.gameState ? state.gameState.skipSeq : undefined;
   const slow = window.setTimeout(() => { if (seq === sendSeq && screen === lastScreenKey) document.body.classList.add('sending'); }, 250);
   const startedAt = Date.now();
   /** @param {string} why */
@@ -884,7 +886,7 @@ function send(payload, onResult) {
       window.setTimeout(attempt, 250);
       return;
     }
-    socket.timeout(SEND_AGAIN).emit('player:submit', { payload, sid, at }, (/** @type {any} */ err, /** @type {any} */ res) => {
+    socket.timeout(SEND_AGAIN).emit('player:submit', { payload, sid, at, skip }, (/** @type {any} */ err, /** @type {any} */ res) => {
       if (err) { retry = { key, sid }; attempt(); return; }
       if (!res || !res.ok) { failed(res && res.rejected ? 'The TV didn\'t take that — try again' : 'That didn\'t reach the TV — tap again'); return; }
       clearTimeout(slow);
