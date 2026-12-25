@@ -34,6 +34,16 @@ const say = (ok, what) => { if (!ok) bad++; console.log(`  ${ok ? '✔' : '✖'}
   const next = () => p.evaluate(() => new Function("state.gameState.skipSeq = 99; lastHtml+=' '; render();")());
   await start('mostlikely', V); await f.press(V, { ms: 140, during: next }); await human.sleep(350);
   say(!(await subs()).length, 'an old press never answers the new screen');
+  // A line appears above buttons a game listens to itself: they must still work (morph swapped them for dead copies).
+  await start('mostlikely', V);
+  await p.evaluate(() => {
+    const g = window.Rumpus.games.mostlikely, was = { player: g.player, bind: g.bind }; window.__line = ''; window.__taps = 0; window.__was = was;
+    g.player = () => `${window.__line}<button type="button" class="vote-btn" data-own="1">Pick</button>`;
+    g.bind = (root) => root.querySelector('[data-own]').addEventListener('click', () => { window.__taps++; });
+    new Function("lastControls=''; render();")(); window.__line = '<p>Someone is ready</p>'; new Function('render()')();
+  });
+  await f.press('[data-own]', { ms: 120 }); await human.sleep(200);
+  say(await p.evaluate(() => { Object.assign(window.Rumpus.games.mostlikely, window.__was); return window.__taps; }) === 1, 'a button still works after a line appeared above it');
   // Another button slides under the finger: the pressed one counts.
   await start('mostlikely', V); const want = await p.evaluate((v) => document.querySelectorAll(v)[1].dataset.send, V);
   await f.press(p.locator(V).nth(1), { ms: 140, during: () => p.evaluate(() => { document.querySelector('.vote-list').style.marginTop = '90px'; }) }); await human.sleep(350);

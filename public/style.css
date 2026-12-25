@@ -1499,3 +1499,7 @@ body.play .paddle-pad, body.play .simon-pad { grid-template-columns: repeat(2, m
 body.play .spot-pad { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 body.play .mg-big.paddle { padding-left: 4px; padding-right: 4px; font-size: clamp(18px, 6.4vw, 40px); }
 body.play .storm-pick .vote-btn { display: flex; align-items: center; gap: 6px; padding-left: 8px; padding-right: 6px; }
+/* The leader's Send stays in sight above the emoji bar while they pick (12 names: it was two screens down). */
+body.play .storm-send { position: sticky; bottom: calc(var(--react-h, 130px) + 4px); z-index: 2; margin: 14px -6px 0; padding: 6px; background: var(--panel); }
+body.play .storm-send .hint { margin: 0 0 6px; }
+body.play .storm-send button { width: 100%; }

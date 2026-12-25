@@ -84,6 +84,7 @@ const say = (ok, what) => { if (!ok) bad++; console.log(`  ${ok ? '✔' : '✖'}
   const looks = await p.evaluate(() => [...document.querySelectorAll('[data-send*="hunch"]')].map((b) => getComputedStyle(b).backgroundColor));
   say(looks[1] !== looks[0] && looks[2] === looks[0], 'Storm Watch: the picked hunch looks picked');
   await show('st-talk', { ...talk, round: 2 }, { role, isLeader: true, hunchTargets: [], candidates: names, canSnoop: [] });
+  await fits('Storm Watch, six names', '[data-st-send]', 48);
   for (const i of [0, 3]) await f.press(p.locator('[data-st-pick]').nth(i), { ms: 140, dx: 6, dy: 8 });
   say(await p.evaluate(() => !document.querySelector('[data-st-send]').disabled), 'Storm Watch: two rolling presses pick a crew of two');
   await f.press(p.locator('[data-st-pick]').nth(1), { ms: 140 }); say(/crew is full/.test(await p.textContent('[data-st-hint]')), 'Storm Watch: a third name says the crew is full');

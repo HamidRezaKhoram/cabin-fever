@@ -1110,7 +1110,19 @@ function parseHtml(html) {
 }
 /** @param {DocumentFragment} content */
 function controlsOf(content) {
-  return [...content.querySelectorAll(CONTROLS)].map((el) => el.tagName + ' ' +
+  // Its place counts too: morph matches children by position, so a line that appears above a button swaps the
+  // button for a new one, and the listeners bind() put on the old one are gone (a button that did nothing).
+  const place = (/** @type {Element} */ el) => {
+    const at = [];
+    let n = /** @type {Node | null} */ (el);
+    while (n && n !== content) {
+      const key = n instanceof Element ? n.getAttribute('data-key') : null;
+      at.push(key !== null ? 'k' + key : n.parentNode ? [...n.parentNode.childNodes].indexOf(/** @type {ChildNode} */ (n)) : 0);
+      n = n.parentNode;
+    }
+    return at.join('.');
+  };
+  return [...content.querySelectorAll(CONTROLS)].map((el) => place(el) + ' ' + el.tagName + ' ' +
     [...el.attributes].filter((a) => !LOOKS.test(a.name)).map((a) => `${a.name}=${a.value}`).join(' ')).join('\n');
 }
 /** Remember what the player typed / opened on this screen; returns a function that puts it back
