@@ -72,6 +72,7 @@ class BaseGame {
     /** @type {number} */ this.totalRounds = 0;
     /** @type {boolean | undefined} game has no rounds of its own → always ×1 */ this.doubleFinal = undefined;
     /** @type {number} */ this.skipSeq = 0;
+    /** @type {number} when the question was last replaced (see madeBeforeSkip) */ this.skippedAt = 0;
     this.room = room;
     this.push = push;
     /** @type {Partial<RoomSettings>} */
@@ -168,9 +169,20 @@ class BaseGame {
   skipQuestion() {
     if (!(this.skippablePhases || []).includes(this.phase)) return;
     this.skipSeq = (this.skipSeq || 0) + 1;
+    this.skippedAt = Date.now();
     this.clearTimer();
     this.round -= 1;
     this.nextRound();
+  }
+
+  /** Was this written answer sent for the question that was just skipped? It was on its way when the vote
+   * passed (or the phone hadn't drawn the new question yet: nobody types an answer in 0.4 s), and it must
+   * not count on the new question. Buttons can say which question they are for (`q`); a form can't.
+   * (Only the last 3 s before the skip: a phone whose clock is far off isn't locked out.)
+   * @param {{ at: number | null }} [meta] when the phone sent it (synced clock) */
+  madeBeforeSkip(meta) {
+    const at = meta && typeof meta.at === 'number' ? meta.at : 0;
+    return !!at && at > this.skippedAt - 3000 && at < this.skippedAt + 400;
   }
 
   // Returns the points actually awarded (after the final-round multiplier).

@@ -6,6 +6,7 @@
 
 const { BaseGame } = require('./base');
 const library = require('./library');
+const { digits } = require('../public/answer-text.js');
 
 // { q, answer, unit? } — keep answers to well-established facts.
 const BUILTIN = [
@@ -56,12 +57,12 @@ const RANK_POINTS = [300, 200, 100];
  * ~1000× too big. Both marks: the last one is the decimal point. One comma: thousands only with
  * several commas ("1,234,567") or, in an English room, exactly 3 digits after it and 1–3 before
  * ("3,785", but "0,785" and ",785" are decimals: nobody groups a leading zero).
- * Spaces and apostrophes are thousands separators ("3 785", "3'785").
+ * Spaces and apostrophes are thousands separators ("3 785", "3'785"). Persian/Arabic digits are digits too.
  * @param {unknown} raw @param {string} [lang] */
 function parseGuess(raw, lang) {
   if (typeof raw === 'number') return raw;
   if (typeof raw !== 'string') return NaN;
-  let s = raw.trim().replace(/[\s\u00a0\u202f'\u2019]/g, '').replace(/^\u2212/, '-');
+  let s = digits(raw).trim().replace(/[\s\u00a0\u202f'\u2019]/g, '').replace(/^\u2212/, '-');
   if (!/^[-+]?[\d.,]+$/.test(s)) return NaN;
   const lastDot = s.lastIndexOf('.'), lastComma = s.lastIndexOf(',');
   if (lastDot >= 0 && lastComma >= 0) {
@@ -148,9 +149,10 @@ class ClosestGame extends BaseGame {
     return !this.doubled.has(id) && !!p && p.score >= DOUBLE_RISK * this.mult();
   }
 
-  /** @param {string} id @param {Record<string, any>} payload @returns {boolean | void} `false` = turned down */
-  handleSubmit(id, payload) {
+  /** @param {string} id @param {Record<string, any>} payload @param {{ at: number | null }} [meta] @returns {boolean | void} `false` = turned down */
+  handleSubmit(id, payload, meta) {
     if (this.phase !== 'cg-guess' || this.guesses.has(id)) return;
+    if (this.madeBeforeSkip(meta)) return false;
     const n = parseGuess(payload.number, this.room.settings && this.room.settings.lang);
     // Refused (false), not dropped: the phone gets its form back instead of a "✓ Sent" that never counted.
     if (!Number.isFinite(n) || Math.abs(n) > 1e12) return false;

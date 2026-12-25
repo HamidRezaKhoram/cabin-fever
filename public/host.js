@@ -29,7 +29,7 @@ function gameList() { return availableGames; }
 /** After a game: the scores are showing (false) or the game menu (true). */
 let pickNext = false;
 // The browser build asks before reloading for an update (web/offline.js): not while people are in the room.
-/** @type {any} */ (window).cfBusy = () => !!(state && state.players && state.players.length);
+/** @type {any} */ (window).cfBusy = () => !!((state && state.players && state.players.length) || document.querySelector('.lan-help')); // (a reload closed the 📶 box under the button)
 /** @type {string | null} */
 let roomCode = null;
 /** Games with French content (others use English question banks). */

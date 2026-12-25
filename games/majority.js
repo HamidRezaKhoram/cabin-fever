@@ -81,7 +81,7 @@ class MajorityGame extends BaseGame {
     this.answers = new Map();
     /** @type {Map<string, number>} id → how many others they expect to match them */
     this.bets = new Map();
-    /** @type {{ bets: { nickname: string, bet: number, actual: number, gained: number }[], groups: { label: string, count: number, names: string[], top: boolean, herd: boolean, votes: number }[], gained: { nickname: string, gained: number }[] } | null} */
+    /** @type {{ bets: { nickname: string, bet: number, actual: number, gained: number }[], groups: { label: string, count: number, names: string[], top: boolean, herd: boolean, votes: number }[], gained: { nickname: string, gained: number }[], called: boolean, matched: string | null } | null} */
     this.result = null;
     this.poolName = 'majority';
     /** @type {PoolItem | null} */
@@ -90,6 +90,8 @@ class MajorityGame extends BaseGame {
     this.groups = [];
     /** @type {Map<string, number[]>} */
     this.herdVotes = new Map();
+    /** @type {Map<string, { n: number, ix: number[] }>} what each phone has tapped so far, not locked in yet */
+    this.herdDrafts = new Map();
   }
 
   start() { this.nextRound(); }
@@ -107,6 +109,7 @@ class MajorityGame extends BaseGame {
     this.bets = new Map();
     this.groups = [];
     this.herdVotes = new Map();
+    this.herdDrafts = new Map();
     this.result = null;
     this.noHurry = false;
     this.phase = 'mr-answer';
@@ -118,12 +121,19 @@ class MajorityGame extends BaseGame {
   handleSubmit(id, payload) {
     if (this.phase === 'mr-herd') {
       const groups = this.groups;
-      const pick = Array.isArray(payload.herd) ? payload.herd : null;
+      const none = payload.none === true; // "none of them match": a call too, with nothing in it
+      const pick = none ? [] : Array.isArray(payload.herd) ? payload.herd : null;
       if (!pick) return false;
       if (this.herdVotes.has(id)) return true; // a resend: it is already in
-      const ix = [...new Set(pick.filter((/** @type {unknown} */ i) => Number.isInteger(i) && /** @type {number} */ (i) >= 0 && /** @type {number} */ (i) < groups.length))];
-      if (!ix.length) return false;
-      this.herdVotes.set(id, /** @type {number[]} */ (ix));
+      const ix = /** @type {number[]} */ ([...new Set(pick.filter((/** @type {unknown} */ i) => Number.isInteger(i) && /** @type {number} */ (i) >= 0 && /** @type {number} */ (i) < groups.length))]);
+      if (Number.isFinite(payload.draft)) {
+        // Every tap, as it is made (it can arrive late or twice: the newest one counts). Nobody else sees it.
+        const was = this.herdDrafts.get(id);
+        if (!was || payload.draft > was.n) this.herdDrafts.set(id, { n: payload.draft, ix });
+        return true;
+      }
+      if (!ix.length && !none) return false;
+      this.herdVotes.set(id, ix);
       if (this.allIn(this.herdVotes)) return this.score();
       return this.push();
     }
@@ -173,6 +183,7 @@ class MajorityGame extends BaseGame {
     this.groups = this.autoGroups();
     /** @type {Map<string, number[]>} voter → indexes of the answers they call the herd */
     this.herdVotes = new Map();
+    this.herdDrafts = new Map();
     if (this.groups.length < 2) return this.score();
     this.phase = 'mr-herd';
     this.setTimer(HERD_MS, () => this.score());
@@ -186,7 +197,10 @@ class MajorityGame extends BaseGame {
     // "matched" a gone player for 200, and bets counted them too).
     const here = (/** @type {string[]} */ ids) => ids.filter((x) => this.room.players.has(x));
     const auto = (this.groups && this.groups.length ? this.groups : this.autoGroups()).map((g) => ({ ...g, ids: here(g.ids) }));
-    const votes = this.herdVotes || new Map();
+    const votes = new Map(this.herdVotes);
+    // Time ran out before they pressed Lock in: the matching words they had tapped count all the same.
+    // (One lone tap matches nothing with nothing: that call was never finished.)
+    for (const [id, d] of this.herdDrafts) if (!votes.has(id) && d.ix.length > 1) votes.set(id, d.ix);
     const tally = auto.map((_, i) => [...votes.values()].filter((v) => v.includes(i)).length);
     const need = Math.floor(votes.size / 2) + 1;
     let herdIx = votes.size ? tally.map((n, i) => (n >= need ? i : -1)).filter((i) => i >= 0) : [];
@@ -241,6 +255,9 @@ class MajorityGame extends BaseGame {
         votes: g.votes,
       })),
       gained,
+      // For the phones: was there a herd call, and which answers did the room match?
+      called: votes.size > 0,
+      matched: herdIx.length > 1 ? list.filter((g) => g.herd).map((g) => g.labels.join(' = '))[0] : null,
     };
     this.phase = 'mr-reveal';
     this.setTimer(REVEAL_MS, () => this.nextRound(), false);
@@ -251,7 +268,7 @@ class MajorityGame extends BaseGame {
   onPlayerLeft(id) {
     // What they sent goes with them ("3 / 2 answers in", a bet paid to "(left)", a vote from nobody). The
     // herd call's cards stay as they are: phones have them on screen, by number.
-    this.answers.delete(id); this.bets.delete(id); this.herdVotes.delete(id);
+    this.answers.delete(id); this.bets.delete(id); this.herdVotes.delete(id); this.herdDrafts.delete(id);
     if (this.phase === 'mr-answer' && this.room.players.size && this.allIn(this.answers) && this.allIn(this.bets)) this.reveal();
     else if (this.phase === 'mr-answer' && this.room.players.size) this.betWindow(); // the last answer left with them
     else if (this.phase === 'mr-herd' && this.room.players.size && this.allIn(this.herdVotes)) this.score();
@@ -275,7 +292,7 @@ class MajorityGame extends BaseGame {
       const mine = groups.findIndex((g) => g.ids.includes(id));
       return {
         gameState: { prompt: this.prompt, answers: groups.map((g) => g.label) },
-        you: { mine, herdVoted: this.herdVotes.has(id), herd: this.herdVotes.get(id) || null },
+        you: { mine, herdVoted: this.herdVotes.has(id), herd: this.herdVotes.get(id) || null, draft: (this.herdDrafts.get(id) || { ix: [] }).ix },
       };
     }
     if (this.phase === 'mr-answer') {

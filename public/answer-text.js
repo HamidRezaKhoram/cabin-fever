@@ -55,7 +55,16 @@
     return !/\d[.,]\d|(^|\s)\.\d/.test(t.replace(/(\d),(?=\d{3}(?!\d))/g, '$1')); // 3.5 (1,776 is fine)
   }
 
-  const api = { normalize, typing, keepsMeaning };
+  /** A number typed on a Persian, Arabic, Hindi, Bengali or full-width keyboard, in 0–9 and . , (same length,
+   * so a caret keeps its place). @param {string} s */
+  function digits(s) {
+    return s.replace(/[\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\u09e6-\u09ef\uff10-\uff19]/g, (c) => c.normalize('NFKC').replace(/[^0-9]/, (d) => {
+      const n = d.charCodeAt(0);
+      return String(n - [0x9e6, 0x966, 0x6f0, 0x660].filter((z) => z <= n)[0]);
+    })).replace(/[\u066b\uff0e]/g, '.').replace(/[\u066c\uff0c]/g, ',').replace(/\uff0d/g, '-');
+  }
+
+  const api = { normalize, typing, keepsMeaning, digits };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else /** @type {any} */ (globalThis).Rumpus.answerText = api; // (after common.js)
 })();

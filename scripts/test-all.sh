@@ -82,6 +82,7 @@ mkdir -p "$ROOT/test/ui/.shots"
 in_playwright cabin-fever test/ui 'node /pw/ui/run.js' --network host -e BASE_URL="http://localhost:$PORT" -e SHOTS=/shots -v "$ROOT/test/ui/.shots":/shots:Z
 # Real fingers: presses that last and roll while the screen changes, and a tap during a connection blip.
 in_playwright cabin-fever test/ui 'node /pw/ui/press.js' --network host -e BASE_URL="http://localhost:$PORT"
+in_playwright cabin-fever test/ui 'node /pw/ui/pads.js' --network host -e BASE_URL="http://localhost:$PORT"
 # Touch bots: 2 Android + 2 iPhone phone pages play every game start to finish by touch (taps that do
 # nothing, covered buttons, the keyboard eating Send, lost taps/drawings). TOUCH_GAMES=a,b picks games.
 in_playwright cabin-fever test/ui 'node /pw/ui/touch.js' --network host -e BASE_URL="http://localhost:$PORT" -e SHOTS=/shots -e TOUCH_GAMES="${TOUCH_GAMES:-}" -v "$ROOT/test/ui/.shots":/shots:Z

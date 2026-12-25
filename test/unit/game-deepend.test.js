@@ -142,3 +142,70 @@ test('the phone says what a 🤯 is really worth: 25 × the stakes, as the serve
     assert.strictEqual(room.players.get('b').score - before, worth);
   }
 });
+
+/** The real phone renderer on a fake page: tap(i) presses the i-th button on screen, answer(ok) is the TV's next reply. */
+function phone(/** @type {any} */ g, /** @type {string} */ id) {
+  /** @type {Record<string, any>} */ const games = {};
+  const Rumpus = { esc: (/** @type {unknown} */ s) => String(s).replace(/"/g, '&quot;'), register: (/** @type {string} */ k, /** @type {any} */ r) => { games[k] = r; }, scoredList: () => '', av: () => '', signed: String, haptic() {},
+    hit: (/** @type {any} */ t) => t, clock: { add() {} } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/games.js'), 'utf8'), { window: { Rumpus, addEventListener() {} }, Rumpus, document: { addEventListener() {}, getElementsByClassName: () => [] }, console, setTimeout, clearTimeout });
+  const html = () => String(games.deepend.player({ phase: g.phase, ...g.playerView(id) }));
+  const buttons = () => [...html().matchAll(/<button([^>]*)>([^<]*)/g)].map((m) => ({ label: m[2], pressed: / aria-pressed="true"/.test(m[1]), disabled: / disabled/.test(m[1]), send: (/data-send="([^"]*)"/.exec(m[1]) || ['', ''])[1].replace(/&quot;/g, '"') }));
+  /** @type {any} */ let onClick = null;
+  /** @type {{ payload: any, reply: (ok: boolean) => void }[]} */ const sent = [];
+  html();
+  assert.ok(games.deepend.bind, 'the phone handles these taps itself: the shared handler locks every button until the TV answers');
+  games.deepend.bind({ addEventListener: (/** @type {string} */ _, /** @type {any} */ f) => { onClick = f; }, removeEventListener() {} },
+    { rerender: html, onCleanup() {}, send: (/** @type {any} */ payload, /** @type {any} */ reply) => sent.push({ payload: JSON.parse(JSON.stringify(payload)), reply }) });
+  const tap = (/** @type {number} */ i) => { const b = buttons()[i]; onClick({ target: { disabled: b.disabled, dataset: { send: b.send } }, stopPropagation() {} }); };
+  return { html, buttons, sent, tap };
+}
+
+/** c's phone, with three off-chart answers to judge (two votes each). */
+function vote() {
+  const { g } = play(['a', 'b', 'c', 'd']);
+  for (const [id, text] of [['a', 'zorp'], ['b', 'florp'], ['d', 'blarg'], ['c', 'apple']]) g.handleSubmit(id, { text });
+  assert.strictEqual(g.phase, 'dd-judge');
+  return { g, ph: phone(g, 'c') };
+}
+
+test('phone: quick votes on several answers all go, without waiting for the TV to answer each one', () => {
+  const { ph } = vote();
+  ph.tap(0); ph.tap(3); ph.tap(4);
+  assert.deepStrictEqual(ph.buttons().map((b) => b.pressed), [true, false, false, true, true, false], 'each shows at once');
+  assert.match(ph.html(), /Your votes are in/);
+  assert.strictEqual(ph.sent.length, 1, 'one after the other: a second send would call off one waiting for the link');
+  ph.sent[0].reply(true); ph.sent[1].reply(true); ph.sent[2].reply(true);
+  assert.deepStrictEqual(ph.sent.map((x) => [x.payload.judge, x.payload.ok]), [['zorp', true], ['florp', false], ['blarg', true]]);
+  ph.tap(1); ph.tap(0); // changed their mind, twice
+  ph.sent[3].reply(false); // (an older tap failing doesn't undo the newer one)
+  assert.deepStrictEqual(ph.buttons().slice(0, 2).map((b) => b.pressed), [true, false]);
+  ph.sent[4].reply(false);
+  assert.deepStrictEqual(ph.buttons().slice(0, 2).map((b) => b.pressed), [false, false], 'it never reached the TV: not shown as voted');
+});
+
+test('phone: the TV judge\'s verdict moves nothing: a settled answer keeps its place, its buttons off', () => {
+  const { g, ph } = vote();
+  const before = ph.buttons(), lines = ph.html().split('<p').length;
+  assert.ok(g.onJudge({ id: g.askId, scores: { zorp: 1, florp: 0 } }));
+  assert.deepStrictEqual(ph.buttons().map((b) => b.send), before.map((b) => b.send), 'the same buttons in the same places');
+  assert.deepStrictEqual(ph.buttons().map((b) => b.disabled), [true, true, false, false, false, false]);
+  assert.strictEqual(ph.html().split('<p').length, lines, 'the hint has its line from the start');
+  assert.match(ph.html(), /fits: it counts/);
+});
+
+test('phone: quick 🤯 on several answers all go', () => {
+  const { g } = vote();
+  g.reveal();
+  const ph = phone(g, 'c');
+  ph.tap(0); ph.tap(1); ph.tap(2);
+  assert.ok(ph.buttons().every((b) => b.disabled), 'one each');
+  ph.sent[0].reply(true); ph.sent[1].reply(false); ph.sent[2].reply(true);
+  assert.strictEqual(new Set(ph.sent.map((x) => x.payload.wow)).size, 3);
+  assert.deepStrictEqual(ph.buttons().map((b) => b.disabled), [true, false, true], 'the one that didn\'t go can be tapped again');
+});
+
+test('phone: the vote you gave looks chosen', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../../public/style.css'), 'utf8');
+  assert.match(css, /\.dd-vote \.vote-btn\[aria-pressed="true"\] \{[^}]*background/);
+});

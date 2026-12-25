@@ -353,6 +353,7 @@ body.play { min-height: 100vh; padding-bottom: 78px; }
 body.play { padding-bottom: calc(var(--react-h, 130px) + 28px); }
 .react-bar { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
 body.play.typing .react-bar { visibility: hidden; } /* typing: it would ride up over the Send button (play.js); visibility keeps the measured height */
+body.play:has(#pad) .react-bar { visibility: hidden; } /* phone only: drawing — it covered the colours and brushes (own rule: an unknown :has() drops the whole rule) */
 
 /* ---------- v3: game-feel extras ---------- */
 .now-playing { position: fixed; left: 16px; bottom: 16px; z-index: 48; pointer-events: none; background: rgba(36,31,61,0.95); color: var(--accent2); padding: 8px 14px; font-size: 22px;
@@ -839,7 +840,14 @@ body.host.in-game #stage { overflow: hidden; }
 .herd-cards { font-size: max(28px, 4vh); display: flex; flex-wrap: wrap; justify-content: center; gap: 1.2vh 1.6vh; }
 .herd-card { font-size: 1em; max-width: 100%; padding: 0.8vh 2vh; background: var(--panel2, #2a2440); box-shadow: 0 0 0 4px var(--edge, #000); animation: pop-in 0.4s steps(12) both; }
 .herd-pick .herd-opt.on { background: var(--accent, #f2c14e); color: #1a1423; }
-.herd-pick .herd-opt.on::before { content: '🐑 '; }
+.herd-pick .herd-opt { position: relative; }
+.herd-pick .herd-opt.on::before { content: '🐑'; position: absolute; top: 2px; left: 4px; font-size: 20px; line-height: 1; } /* (in the corner: in the line it wrapped the word, and the list jumped under the finger) */
+/* Many answers: two columns, and Lock in stays on the screen above the emoji bar. It was under the fold on
+   small phones: people tapped the words, never saw it, and the clock threw their call away. */
+.herd-pick.many { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+#game-view .herd-lock { position: sticky; line-height: 1.3; bottom: calc(var(--react-h, 130px) + 8px); z-index: 5; width: 100%; min-height: 56px; margin-top: 18px; background: var(--accent2); color: #14121f; }
+#game-view .herd-lock.none { background: var(--panel2); color: var(--ink); }
+#game-view .herd-lock:disabled:not(.sent) { opacity: 1; background: #2b2740; color: #b9b3d6; } /* solid: answers scroll under it */
 .answers li.herd { outline: 4px solid var(--accent, #f2c14e); }
 /* Browser build: saving the game for offline play (web/offline.js) */
 .cf-offline { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(10, 8, 20, 0.92); color: #fff; }
@@ -884,7 +892,7 @@ body.host.in-game #stage { overflow: hidden; }
 .crush-sent { color: var(--accent); margin: 0 0 8px; }
 .crush-person small { font-size: calc(15px * var(--phone-scale, 1)); color: var(--accent); }
 .crush-open { margin: 10px 0; }
-.crush-emoji { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 8px 0; }
+.crush-emoji { display: grid; grid-template-columns: repeat(auto-fit, minmax(48px, 1fr)); gap: 6px; margin: 8px 0; }
 .crush-emo { font-size: 28px; padding: 8px 0; min-height: 52px; }
 .crush-reply-form, .crush-form { display: flex; gap: 8px; margin-top: 10px; }
 .crush-reply-form input, .crush-form input { flex: 1; min-width: 0; }
@@ -1049,11 +1057,12 @@ body.calm .shake { animation: none !important; }
 .remote-toast { position: fixed; left: 50%; bottom: 6vh; transform: translateX(-50%); z-index: 120; background: var(--panel); color: var(--ink); font-family: var(--pixel); font-size: max(28px, 2.6vh); padding: 2vh 3vh; box-shadow: 0 0 0 6px var(--edge), 0 0 0 10px var(--accent); }
 /* Phones: everything you tap is ≥ 48 px (Material 48 dp, Apple 44 pt; Cottage Lab checks it). A checkbox
    is tapped through its whole label row. */
-body.play #game-view button, body.play #game-view select { min-height: 48px; }
+/* (The 48 px floor for buttons is `body.play button` above. A second one here with #game-view in it beat every
+   bigger size: the 46vh TAP button was 65 px, and answers never got their share of the screen, --ans-h.) */
 body.play .draw-tools button, body.play #game-view .draw-tools button { min-width: 48px; min-height: 48px; }
 body.play .swatch { width: 48px; height: 48px; }
 body.play #game-view .toggle { min-height: 48px; }
-body.play #game-view .toggle input { width: 28px; height: 28px; }
+body.play #game-view .toggle input { width: 28px; height: 28px; min-height: 28px; flex: none; } /* (it was squeezed to 13 px beside a long label) */
 /* A long results list (6+ players) uses the TV's width instead of zooming everything under 28 px. */
 body.host ol.answers.two-col { columns: 2; column-gap: 4vw; }
 body.host ol.answers.two-col li { break-inside: avoid; }
@@ -1435,6 +1444,8 @@ body.host .dd-note { font-size: calc(max(28px, 2.6vh) / var(--unzoom75, 1)); }
 .dd-after { animation: pop-in 0.4s steps(12) both; }
 .dd-mine { margin: 8px 0; }
 .dd-vote { margin: 12px 0; }
+.dd-vote .said, .dd-vote .hint { margin: 0 0 4px; }
+.dd-vote .vote-btn[aria-pressed="true"] { background: var(--accent); color: var(--edge); }
 
 /* ---------- Loon Call note highway: notes come towards the hit line (phone: falling; TV: sliding in) ---------- */
 .lc-hwy { display: block; width: min(44vw, 200px); height: 32vh; margin: 8px auto; image-rendering: pixelated; box-shadow: 0 0 0 4px var(--edge); touch-action: none; }
@@ -1458,3 +1469,33 @@ body.play .said { margin: 4px 0 10px; line-height: 1.1; overflow-wrap: anywhere;
 body.play .clue-by { display: block; font-size: calc(18px * var(--phone-scale, 1)); color: var(--dim); }
 body.play input[data-answer] { text-transform: lowercase; } /* (what is sent; the placeholder keeps its capitals) */
 body.play input[data-answer]::placeholder { text-transform: none; }
+
+/* ---- Phones: the real-time pads (Olympics, Loon Call, Lantern Lake) fit between the header and the emoji bar.
+   They take the touch themselves (touch-action: none), so a part under the fixed bar could not be scrolled to:
+   on a small phone the bottom of the swatting field and of Loon Call's drum was behind the emojis.
+   --play-h: what is left under the header, the panel's edge and one or two lines of text. */
+body.play { --play-h: calc(100vh - var(--react-h, 130px) - 215px); }
+@supports (height: 100dvh) { body.play { --play-h: calc(100dvh - var(--react-h, 130px) - 215px); } }
+body.play .mg-big { min-height: max(120px, min(46vh, var(--play-h))); }
+body.play .mg-meter ~ .mg-big { min-height: max(120px, min(46vh, var(--play-h) - 106px)); }
+body.play .mg-big.paddle { min-height: max(120px, min(50vh, var(--play-h) - 50px)); }
+body.play .simon-pad .mg-big.simon { min-height: max(80px, min(24vh, var(--play-h) / 2 - 5px)); }
+body.play .mg-field { height: max(180px, min(56vh, var(--play-h))); }
+body.play .mg-field.mg-hinted { height: max(180px, min(56vh, var(--play-h) - 40px)); }
+body.play .mg-canvas.mg-aim-angle { width: max(160px, min(80vw, 46vh, var(--play-h) - 124px)); height: max(160px, min(80vw, 46vh, var(--play-h) - 124px)); }
+body.play [data-mg-aimv] { font-size: 14px; min-height: 2.6em; line-height: 1.3; } /* one or two lines: "Lock it in" stays where it is */
+body.play .lc-hwy { height: max(80px, min(32vh, var(--play-h) * 0.28)); }
+body.play .lc-tap { min-height: max(120px, min(46vh, var(--play-h) * 0.52)); }
+body.play .ll-pad { width: max(180px, min(78vw, 46vh, var(--play-h) - 50px)); }
+body.play .ll-status { min-height: 4.6em; margin: 0; line-height: 1.3; }
+body.play .spot-btn { min-height: 64px; }
+/* Storm Watch: the role card is a big thing to hold; the crew list in two columns keeps Send in sight. */
+body.play .storm-rolecard { min-height: 16vh; line-height: 1.4; }
+body.play .storm-pick, body.play .storm-yesno { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body.play .storm-pick .vote-btn { overflow-wrap: anywhere; }
+/* A choice you can change (a hunch, a verdict) shows which one is picked. */
+body.play .vote-btn[aria-pressed="true"] { background: var(--accent); color: var(--edge); }
+body.play .paddle-pad, body.play .simon-pad { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body.play .spot-pad { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+body.play .mg-big.paddle { padding-left: 4px; padding-right: 4px; font-size: clamp(18px, 6.4vw, 40px); }
+body.play .storm-pick .vote-btn { display: flex; align-items: center; gap: 6px; padding-left: 8px; padding-right: 6px; }

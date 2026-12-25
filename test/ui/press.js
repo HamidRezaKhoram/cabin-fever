@@ -38,6 +38,13 @@ const say = (ok, what) => { if (!ok) bad++; console.log(`  ${ok ? '✔' : '✖'}
   await start('mostlikely', V); const want = await p.evaluate((v) => document.querySelectorAll(v)[1].dataset.send, V);
   await f.press(p.locator(V).nth(1), { ms: 140, during: () => p.evaluate(() => { document.querySelector('.vote-list').style.marginTop = '90px'; }) }); await human.sleep(350);
   const got = await subs(); say(got.length === 1 && got[0] === want, 'the pressed button counts, not the one that slid under');
+  // A double tap on Send: the second half mustn't answer the next screen (it placed a bet nobody chose).
+  await start('majority', G); await type(); await f.press(G, { ms: 70 });
+  await p.waitForSelector('.bet-btn', { timeout: 3000 }).catch(() => {});
+  await f.tapAgain({ ms: 70 }); await human.sleep(400);
+  { const s = await subs(); say(s.length === 1 && /text/.test(s[0]), `a double tap on Send places no bet (${s.join(' ')})`); }
+  await f.press(p.locator('.bet-btn').first(), { ms: 90 }); await human.sleep(350);
+  { const s = await subs(); say(s.length === 1 && /bet/.test(s[0]), 'and the bet tapped after it counts'); }
   // The link drops, the player taps, the link comes back: the answer goes by itself.
   await start('mostlikely', V); await p.evaluate(() => { const s = new Function('return socket')(); s.io.engine.close(); }); await f.press(V, { ms: 120 });
   await p.waitForFunction(() => /Vote cast|Vote in/.test(document.getElementById('game-view').textContent), null, { timeout: 12000 }).then(() => say(true, 'a tap during a blip arrives by itself'), () => say(false, 'a tap during a blip arrives by itself'));
