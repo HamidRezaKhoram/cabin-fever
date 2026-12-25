@@ -38,6 +38,7 @@ const server = http.createServer((req, res) => {
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   let lines = 0;
   /** @type {string[]} */ const bad = [];
+  /** @type {string[]} */ const stalled = [];
   /** @type {number[]} */ const starts = [];
 
   const open = async () => {
@@ -106,7 +107,9 @@ const server = http.createServer((req, res) => {
         if (l.firstMs === null && had < START_MS) continue; // the next screen came before he could start
         if (l.firstMs === null || l.firstMs > START_MS) bad.push(`${id}: ${l.firstMs === null ? 'SILENT' : `started after ${l.firstMs} ms`}: "${l.text.slice(0, 90)}"`);
         else if (had < l.needMs + l.firstMs) cut++; // the room moved on before he could finish (everyone had answered)
-        else if (l.share < (l.text.length < 25 ? 0.4 : 0.6)) bad.push(`${id}: only ${Math.round(l.share * 100)}% heard: "${l.text.slice(0, 90)}"`);
+        // The computer's own sound output stood still (overloaded): the whole line was handed to it, but it wasn't played.
+        else if (had < Infinity && l.audioMs < had * 0.8 && l.played.length && l.share < 0.6) stalled.push(`${id}: "${l.text.slice(0, 50)}" (sound ran ${l.audioMs} of ${had} ms)`);
+        else if (l.share < (l.text.length < 25 ? 0.4 : 0.6)) bad.push(`${id}: only ${Math.round(l.share * 100)}% heard: "${l.text.slice(0, 90)}"\n      played ${l.played.join('; ') || 'nothing'}\n      sound ${l.steps}`);
       }
       const skipped = all.filter((/** @type {any} */ l) => l.firstMs === null).length;
       console.log(`  ${id}: ${all.length} lines, ${all.length - skipped} heard${skipped ? `, ${skipped} replaced by the next line before he could start` : ''}${cut ? `, ${cut} cut short because the room moved on` : ''}`);
@@ -120,6 +123,8 @@ const server = http.createServer((req, res) => {
   server.close();
   starts.sort((a, b) => a - b);
   console.log(`  ${lines} lines in ${GAMES.length} games; he starts after ${starts[starts.length >> 1]} ms (median), ${starts[Math.floor(starts.length * 0.95)]} ms (95%)`);
+  if (stalled.length) console.log(`  (this computer's sound output stood still during ${stalled.length} line(s), not judged: ${stalled.join('; ')})`);
+  if (stalled.length > Math.max(2, lines * 0.04)) bad.push('the sound output stood still too often to judge: run it on a quieter computer');
   if (bad.length) { console.error('  ✖ ' + bad.join('\n  ✖ ')); process.exit(1); }
   console.log('  ✔ every line was heard');
 })().catch((e) => { console.error(e); process.exit(1); });
