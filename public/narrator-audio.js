@@ -132,6 +132,39 @@
     return { schedule, stop, startLine: stop, left };
   }
 
+  /** Asks the server for voice a few parts at a time. It makes one part at a time anyway, and a browser opens only 6
+   * connections to one server: a screen's worth of lines prepared at once took them all, and on a slow computer the
+   * page's own reload and the classic voice's sound then waited behind them (15 s and more).
+   * Spoken parts go first; only one part is prepared at a time. */
+  function createLane(max = 3) {
+    /** @type {{ run: () => Promise<unknown>, spoken: () => boolean }[]} */
+    const waiting = [];
+    let active = 0, preparing = 0;
+    function pump() {
+      while (active < max) {
+        let i = waiting.findIndex((x) => x.spoken());
+        const silent = i < 0;
+        if (silent) i = waiting.length && !preparing ? 0 : -1;
+        if (i < 0) return;
+        const [next] = waiting.splice(i, 1);
+        active++;
+        if (silent) preparing++;
+        void next.run().catch(() => {}).then(() => { active--; if (silent) preparing--; pump(); });
+      }
+    }
+    return {
+      /** @param {() => Promise<unknown>} run @param {() => boolean} spoken someone is waiting to hear it (asked when its turn comes)
+       * @returns {() => void} take it out of the queue */
+      add(run, spoken) {
+        const entry = { run, spoken };
+        waiting.push(entry);
+        pump();
+        return () => { const i = waiting.indexOf(entry); if (i >= 0) waiting.splice(i, 1); };
+      },
+      pump,
+    };
+  }
+
   /** Small insertion-ordered cache; a hit refreshes recency. @param {number} max */
   function createCache(max) {
     /** @type {Map<string, AudioBuffer>} */
@@ -173,5 +206,5 @@
     };
   }
 
-  R.narratorAudio = { endpoint, parts, lineGain, partGain, createPlayer, createCache, createTrace, VOICE_PEAK, FADE_SECONDS };
+  R.narratorAudio = { endpoint, parts, lineGain, partGain, createPlayer, createLane, createCache, createTrace, VOICE_PEAK, FADE_SECONDS };
 })();

@@ -150,6 +150,8 @@ testing tools: `docs/design/testing-and-bots.md`. The short version:
   while the model still loads (2.5 s), is read by the classic voice — never dropped. The first screen's prompt is
   read when the title card leaves (`narratePrompt`); a game's `narrate` line replaces the prompt. The worker
   reports jobs it drops for newer ones (`{dropped}`), and preparation never replaces waiting speech.
+  Docker voice requests go through `createLane` (3 at a time, 1 of them preparation): all at once they took the browser's
+  6 connections, and a page reload or the classic voice's own request hung behind them on a slow computer.
 - **The classic voice is ours on the website too** (`public/robot-worker.js`, espeak-ng in WebAssembly, built into
   `robot/` and saved with the game's files): `speechSynthesis` is only the last resort, because many browsers have no
   voices and fail in silence. A later part that never comes is finished by it (`finishClassic`); a slow spell rests
