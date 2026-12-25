@@ -200,3 +200,23 @@ test('classic Docker narration uses the shared player and unlock is awaited befo
   const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   assert.match(server, /server: status === 'ready', loading: status === 'loading'/);
 });
+
+test('voice requests: 3 at a time, one of them silent preparation, spoken ones first', async () => {
+  const lane = narrator.createLane();
+  /** @type {string[]} */ const started = [];
+  /** @type {Record<string, () => void>} */ const finish = {};
+  let urgentD = false;
+  const add = (/** @type {string} */ id, /** @type {() => boolean} */ spoken) => lane.add(() => { started.push(id); return new Promise((r) => { finish[id] = () => r(null); }); }, spoken);
+  const settle = () => new Promise((r) => { setImmediate(r); });
+  const no = () => false, yes = () => true;
+  add('a', no); add('b', no); const dropC = add('c', no); add('d', () => urgentD);
+  assert.deepStrictEqual(started, ['a'], 'a screen of prepared lines takes one connection, not all six');
+  add('s1', yes); add('s2', yes); add('s3', yes);
+  assert.deepStrictEqual(started, ['a', 's1', 's2'], 'a line to be spoken doesn\'t wait behind them');
+  finish.s1(); await settle();
+  assert.deepStrictEqual(started.slice(3), ['s3']);
+  urgentD = true; lane.pump(); finish.s2(); await settle();
+  assert.strictEqual(started[4], 'd', 'a prepared line that is now wanted overtakes');
+  dropC(); finish.a(); await settle(); finish.b(); await settle();
+  assert.deepStrictEqual(started.slice(5), ['b'], 'a cancelled one never goes');
+});

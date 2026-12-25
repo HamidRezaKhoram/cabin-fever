@@ -212,6 +212,8 @@
   let player = null;
   /** Recently made parts by voice + text: repeated lines start from memory and hits refresh recency. */
   const made = R.narratorAudio.createCache(20);
+  /** Requests to the server's voice, a few at a time. */
+  const lane = R.narratorAudio.createLane();
   /** @type {Map<string, EnsureJob>} */
   const ensuring = new Map();
   let jobSeq = 0;
@@ -342,6 +344,7 @@
       const escalate = existing.background && !background;
       existing.background = existing.background && background;
       if (escalate && engine === 'worker' && worker) worker.postMessage({ boost: true, id: existing.id });
+      if (escalate) lane.pump(); // its parts still in the queue go now
       existing.listeners.add(listener);
       for (const [k, buf] of existing.buffers) listener.part(k, buf, { ...(existing.meta.get(k) || {}), cached: true });
       return existing;
@@ -382,9 +385,8 @@
     // Server: requests share this job; ordered playback is handled by each listener's `early` map.
     for (const part of todo) {
       const ac = new AbortController();
-      aborts.push(() => ac.abort());
-      const requestedAt = performance.now();
-      void fetch(`${base}api/voice/say?v=${encodeURIComponent(voice)}&t=${encodeURIComponent(list[part])}${background ? '&bg=1' : ''}`, { signal: ac.signal })
+      let requestedAt = performance.now();
+      const get = () => { requestedAt = performance.now(); return fetch(`${base}api/voice/say?v=${encodeURIComponent(voice)}&t=${encodeURIComponent(list[part])}${job.background ? '&bg=1' : ''}`, { signal: ac.signal })
         .then(async (r) => {
           if (!r.ok) throw new Error('voice ' + r.status);
           const queueMs = Number(r.headers.get('x-voice-queue-ms')) || 0;
@@ -403,7 +405,9 @@
           if (e instanceof DOMException && e.name === 'AbortError') return;
           job.abort();
           finishJob(job, false);
-        });
+        }); };
+      const unqueue = lane.add(get, () => !job.background);
+      aborts.push(() => { unqueue(); ac.abort(); });
     }
     return job;
   }
