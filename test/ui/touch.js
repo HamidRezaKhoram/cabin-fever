@@ -139,7 +139,7 @@ function plan() {
   let code = '';
   /** People think at different speeds: a new screen waits this long before they act (so the fast
    * ones wait on the slow ones — and doodle, wink and like while they do).
-   * @type {{ page: any, name: string, kind: string, taps: number, think: number, key: string, since: number, slip: string }[]} */
+   * @type {{ page: any, name: string, kind: string, taps: number, think: number, key: string, since: number, slip: string, tapped?: number }[]} */
   const phones = [];
   const THINK = [200, 2500, 900, 4000];
   const tvState = () => tv.evaluate(() => new Function('return state')());
@@ -389,11 +389,15 @@ function plan() {
     if (a.key !== ph.key) { ph.key = a.key; ph.since = Date.now(); }
     // Real-time screens (tap races, steering, rhythm) don't wait: everyone plays at once.
     const live = ['mash', 'paddle', 'pokes', 'trace', 'hold'].includes(a.kind);
+    // Nobody reads a new screen and taps the same spot within 0.35 s of the last tap: phones take that for a double tap.
+    if (!live && a.kind === 'tap' && Date.now() - (ph.tapped || 0) < 350) return;
     if (a.kind === 'wait' || (!live && !a.pace && Date.now() - ph.since < ph.think)) return;
     const before = await probe(p);
     const what = `${ph.name} (${ph.kind}) in ${a.game} ${a.phase}: ${a.kind}${a.label ? ` "${a.label}"` : ''}`;
     if (a.kind === 'tap') {
-      if (!(await fingerAt(p, a.el))) return; // the screen changed under the finger: look again
+      const hit = await fingerAt(p, a.el);
+      ph.tapped = Date.now();
+      if (!hit) return; // the screen changed under the finger: look again
       if (!a.pace) await mustReact(p, before, what);
     } else if (a.kind === 'type') {
       const box = await p.locator(`[data-bot="${a.input}"]`).boundingBox({ timeout: 1000 }).catch(() => null);

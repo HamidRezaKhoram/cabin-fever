@@ -15,7 +15,7 @@ function phone(onResult) {
   const classes = new Set();
   const button = { disabled: true, classList: { remove: () => {} } };
   const context = vm.createContext({
-    lastScreenKey: 'question-1', ended: false, __onResult: onResult,
+    state: { gameState: { skipSeq: 2 } }, lastScreenKey: 'question-1', ended: false, __onResult: onResult,
     window: { setTimeout: (fn, ms) => { if (ms === 250 && !slow) slow = fn; else again = fn; return 1; } },
     Date: { now: () => now },
     clearTimeout: () => {}, setTimeout: () => {},
@@ -44,6 +44,7 @@ test('a lost confirmation or a dropped link: the same answer goes again by itsel
   p.reply(new Error('timeout'));
   assert.equal(p.sent.length, 2);
   assert.equal(p.sent[1].sid, p.sent[0].sid, 'the TV takes it once');
+  assert.equal(p.sent[1].skip, 2, 'and says which question it was made for');
   assert.equal(p.button.disabled, true, 'still on its way');
   vm.runInContext('seated = false', p.context);
   p.reply(new Error('timeout'));

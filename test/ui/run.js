@@ -739,6 +739,7 @@ const allPages = t.pages;
     const q1 = await tv.textContent('h1.prompt');
     for (const p of phones.slice(0, 2)) await p.click('[data-pace="skipq"]');
     await tv.waitForFunction((q) => document.querySelector('h1.prompt') && document.querySelector('h1.prompt').textContent !== q, q1, { timeout: 8000 });
+    await phones[0].waitForFunction(() => new Function('return state')().gameState.skipSeq === 1); // (this phone has the new one too)
     await phones[0].fill('.number-form input', '12');
     await phones[0].click('.number-form button');
     await phones[0].waitForSelector('[data-pace="hurry"]');

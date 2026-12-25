@@ -122,7 +122,7 @@ interface GameLike {
   setTimer(ms: number, fn: () => void, scale?: boolean): void;
   mult?(): number;
   /** `false` = the answer was turned down (the phone gets its form back). */
-  handleSubmit(playerId: string, payload: Record<string, any>, meta?: { at: number | null }): void | boolean;
+  handleSubmit(playerId: string, payload: Record<string, any>, meta?: { at?: number | null, skip?: number | null }): void | boolean;
   onPlayerLeft(playerId: string): void;
   /** End the game now with its standings. */
   gameOver(): void;

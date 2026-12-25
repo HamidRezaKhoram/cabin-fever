@@ -126,13 +126,12 @@ test('TV clue cards: a long clue wraps inside its card and every suspicion bar h
 
 test('a clue on its way while the word is skipped (or the Odd Duck leaves) is not filed under the new word', () => play(5, ({ game, leave }) => {
   const id = () => game.playerIds()[0];
-  const sentBefore = () => ({ at: Date.now() - 80 });
+  const sentBefore = () => ({ skip: game.skipSeq - 1 });
   game.skipQuestion();
   assert.strictEqual(game.handleSubmit(id(), { text: 'old clue' }, sentBefore()), false);
   assert.strictEqual(game.clues.size, 0);
-  game.skippedAt = 0;
   leave(game.imposter);
   assert.strictEqual(game.handleSubmit(id(), { text: 'old clue' }, sentBefore()), false);
-  assert.notStrictEqual(game.handleSubmit(id(), { text: 'new clue' }, { at: game.skippedAt + 1500 }), false);
+  assert.notStrictEqual(game.handleSubmit(id(), { text: 'new clue' }, { skip: game.skipSeq }), false);
   assert.strictEqual(game.clues.size, 1);
 }));

@@ -149,7 +149,7 @@ class ClosestGame extends BaseGame {
     return !this.doubled.has(id) && !!p && p.score >= DOUBLE_RISK * this.mult();
   }
 
-  /** @param {string} id @param {Record<string, any>} payload @param {{ at: number | null }} [meta] @returns {boolean | void} `false` = turned down */
+  /** @param {string} id @param {Record<string, any>} payload @param {{ at?: number | null, skip?: number | null }} [meta] @returns {boolean | void} `false` = turned down */
   handleSubmit(id, payload, meta) {
     if (this.phase !== 'cg-guess' || this.guesses.has(id)) return;
     if (this.madeBeforeSkip(meta)) return false;
