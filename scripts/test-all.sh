@@ -91,13 +91,7 @@ step "6/6 GitHub Pages build (the TV's browser hosts the room; tested with no se
 mkdir -p "$ROOT/dist"
 in_node cabin-fever 'node tools/build-pages.js /out' -v "$ROOT/dist":/out:z
 in_playwright cabin-fever test/ui 'node /pw/ui/pages.js' --network host -e DIST=/dist -v "$ROOT/dist":/dist:z
-# The narrator is heard: every game on that build, the sound of every line measured (two halves side by side).
-hear() { in_playwright "cabin-fever-$1" test/ui 'node /pw/ui/voice.js' -e DIST=/dist -e AT_ONCE=2 -e VOICE_GAMES="$2" -v "$ROOT/dist":/dist:z; }
-hear voice1 quiplash,cah,fibbage,trivia,closest,majority,mostlikely,imposter > "$ROOT/test/ui/.shots/voice1.log" 2>&1 & V1=$!
-VOICE_OK=1
-hear voice2 crush,twotruths,deepend,telephone,storm,minigames,lantern,looncall || VOICE_OK=0
-wait $V1 || VOICE_OK=0
-cat "$ROOT/test/ui/.shots/voice1.log"
-[ "$VOICE_OK" = 1 ] || { echo "The narrator was not heard on every line"; exit 1; }
+# The narrator is heard, every line of every game (CI runs it as two jobs of its own: SKIP_VOICE=1 here).
+[ "${SKIP_VOICE:-0}" = 1 ] || ./scripts/voice.sh all
 
 printf '\n\033[1;32mALL TESTS PASSED\033[0m\n'

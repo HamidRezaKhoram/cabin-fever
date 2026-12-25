@@ -404,7 +404,7 @@ When a test is flaky, fix the race (wait for the right state) — don't add slee
 
 **CI/CD** (`.github/workflows/ci.yml`, plan in `docs/future-features/testing-plan.md`): `checks` (generated
 files, mypy, tsc, eslint, ratchet, unit tests + coverage with `BOT_GAMES=all`) → `browser`
-(`UI_ONLY=1 test-all.sh`) and `docker` (`scripts/docker-smoke.sh`: `docker compose up`, full + lite, pages
+(`UI_ONLY=1 SKIP_VOICE=1 test-all.sh`), `voice` (`scripts/voice.sh 1` and `2`) and `docker` (`scripts/docker-smoke.sh`: `docker compose up`, full + lite, pages
 load, `test/smoke.js` plays a room, still up 10 s later) → `deploy` (Pages, main only). Older runs on a
 branch are cancelled. `nightly.yml`: load-harsh, chaos with 3 fresh seeds (`SEED=<n>` replays one), and the
 unit suite 3× to find flaky tests.
