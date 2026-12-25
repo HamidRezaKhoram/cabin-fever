@@ -1,8 +1,9 @@
 # CI/CD on every push and PR (docs/future-features/testing-plan.md):
 #   checks  → types, lint, strict ratchet, unit + integration tests with coverage (bots play every game)
 #   browser → the image + real browsers: TV and 3 phones, and the GitHub Pages build (needs checks)
+#   voice   → the sound of every line the narrator says, in every game (needs checks)
 #   docker  → `docker compose up` exactly as at the cottage, full and lite images, a room plays (needs checks)
-#   deploy  → main only, after browser + docker pass: publish the Pages site
+#   deploy  → main only, after browser + voice + docker pass: publish the Pages site
 name: ci
 on:
   push:
@@ -57,15 +58,27 @@ jobs:
   browser:
     needs: checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Image + browser tests + Pages build (podman, like the dev machine; skips what `checks` ran)
-        run: UI_ONLY=1 ./scripts/test-all.sh
+        run: UI_ONLY=1 SKIP_VOICE=1 ./scripts/test-all.sh
       - name: Keep browser screenshots on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with: { name: ui-shots, path: test/ui/.shots/ }
+
+  # Every line Rocco is given is really heard, in every game: half of the games on each machine.
+  voice:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: { half: [1, 2] }
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/voice.sh ${{ matrix.half }}
 
   docker:
     needs: checks
@@ -84,7 +97,7 @@ jobs:
   # github-pages" (runs 45309298137, 45345216700, 45381501239), with every test green.
   pages-build:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [browser, docker]
+    needs: [browser, voice, docker]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
