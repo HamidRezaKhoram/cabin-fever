@@ -478,6 +478,8 @@ const { check, errors } = t;
       const c = await bare.newContext({ viewport: { width: 1280, height: 720 } });
       const p = await c.newPage();
       await p.goto(`${BASE}host`);
+      await p.waitForFunction(() => window.crossOriginIsolated, null, { timeout: 30000 }); // the first visit loads itself again once
+      await p.waitForSelector('#start-overlay');
       const press = async () => {
         await p.evaluate(() => document.dispatchEvent(new CustomEvent('cf:lan-help')));
         await p.click('.lan-help [data-lan="allow"]', { timeout: 10000 });

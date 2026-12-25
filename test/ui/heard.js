@@ -49,6 +49,18 @@ function inPage() {
     if (dest instanceof AudioDestinationNode && !this.__tapped) { this.__tapped = true; void tap(this, log.out); }
     return realConnect.call(this, dest, ...a);
   };
+  // What was played (and stopped), to tell a line that was cut from sound the meter missed.
+  log.played = [];
+  const start = AudioBufferSourceNode.prototype.start, stop = AudioBufferSourceNode.prototype.stop;
+  AudioBufferSourceNode.prototype.start = function (when = 0, ...a) {
+    if (this.buffer && this.buffer.duration > 0.3) log.played.push({ node: this, at: performance.now(), wait: Math.round((when - this.context.currentTime) * 1000), ms: Math.round(this.buffer.duration * 1000), stopped: null });
+    return start.call(this, when, ...a);
+  };
+  AudioBufferSourceNode.prototype.stop = function (...a) {
+    const p = log.played.find((x) => x.node === this);
+    if (p && p.stopped === null) { p.stopped = performance.now(); p.why = String(new Error().stack).split('\n').slice(2, 7).map((x) => x.trim().replace(/https?:\/\/[^/]+/, '')).join(' < '); }
+    return stop.call(this, ...a);
+  };
   document.addEventListener('DOMContentLoaded', () => {
     const R = W.Rumpus, audio = R.music.audio;
     const seen = new WeakSet();
@@ -121,7 +133,11 @@ async function lines(page, floor = 0.004) {
       const loud = L.voice.filter(([t, e]) => t >= s.at + 40 && t < end && e > floor);
       const bv = L.tts.find((x) => x.at >= s.at && x.at < end) || null;
       const needMs = Math.round(spoken.length / cps * 1000);
-      return { text: s.text, at: Math.round(s.at), firstMs: loud.length ? Math.round(loud[0][0] - s.at) : null, voicedMs: loud.length * 20, needMs, share: +(loud.length * 20 / needMs).toFixed(2), untilNext: next ? Math.round(end - s.at) : null, browserVoice: bv };
+      return { text: s.text, at: Math.round(s.at), firstMs: loud.length ? Math.round(loud[0][0] - s.at) : null, voicedMs: loud.length * 20, needMs, share: +(loud.length * 20 / needMs).toFixed(2), untilNext: next ? Math.round(end - s.at) : null, browserVoice: bv,
+        audioMs: L.voice.filter(([t]) => t >= s.at && t < end).length * 20, // how long the sound output really ran meanwhile
+        played: L.played.filter((p) => p.at >= s.at && p.at < end).map((p) => `${Math.round(p.at - s.at)}+${p.wait} ms: ${p.ms} ms long${p.stopped === null ? '' : `, stopped at ${Math.round(p.stopped - s.at)} by ${p.why}`}`),
+        // 100 ms steps: loud blocks (of 5) and blocks measured
+        steps: Array.from({ length: Math.min(60, Math.ceil((end - s.at) / 100)) }, (_, k) => { const w = L.voice.filter(([t]) => t >= s.at + k * 100 && t < s.at + k * 100 + 100); return `${w.filter(([, e]) => e > floor).length}/${w.length}`; }).join(' ') };
     });
   }, [floor, CPS]);
 }

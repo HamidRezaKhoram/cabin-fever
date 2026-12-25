@@ -158,7 +158,7 @@ function screen(/** @type {any} */ state) {
   /** @returns {boolean} whether it got past the capture listeners (to play.js, for a data-send button) */
   const click = (/** @type {any} */ target) => {
     let stopped = false;
-    const e = { target: { classList: { add() {}, remove() {} }, ...target }, stopPropagation() { stopped = true; } };
+    const e = { clientX: target.x || 100, clientY: 300, target: { classList: { add() {}, remove() {} }, ...target }, stopPropagation() { stopped = true; } };
     for (const capture of [true, false]) if (!stopped) for (const l of on) if (l.type === 'click' && l.capture === capture) l.f(e);
     return !stopped;
   };
@@ -184,6 +184,10 @@ test('phone: a double tap on a person doesn\'t send them the line that comes up 
   assert.match(p.html(), /crush-to-line/, 'nor does it hit "← change" and close the page it just opened');
   p.clock.now += 400; p.click(LINE);
   assert.strictEqual(p.sent.length, 1, 'a line tapped on purpose goes');
+  const q = screen(MINGLE);
+  q.click(BEN);
+  q.clock.now += 180; q.click({ ...LINE, x: 220 });
+  assert.strictEqual(q.sent.length, 1, 'so does a quick tap somewhere else (it did nothing)');
 });
 
 test('phone: a double tap on one emoji answers one note, not the next one too', () => {
