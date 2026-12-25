@@ -1413,6 +1413,7 @@ const allPages = t.pages;
     for (const [width, height] of [[1920, 1080], [1400, 850]]) {
       await page.setViewportSize({ width, height });
       await page.goto(`${BASE}/host`);
+      await page.waitForSelector('.game-menu'); // the page's own room is up: its lobby can't land on the screens below
       for (const [name, st] of screens) {
         await page.evaluate((s) => { new Function('return socket')().listeners('room:stateUpdate').forEach((/** @type {any} */ fn) => fn(s)); }, st);
         await page.waitForFunction(() => /** @type {any} */ (window).cfLayoutIdle(), null, { timeout: 10000, polling: 20 });
