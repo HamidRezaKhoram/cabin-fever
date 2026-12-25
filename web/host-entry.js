@@ -229,6 +229,8 @@ function stopLanIdle() { if (lanIdle) clearTimeout(lanIdle); lanIdle = null; }
 function closeLan() { stopLanIdle(); if (lanBox) lanBox.remove(); lanBox = null; }
 /** @param {boolean} asked opened from ⚙ Settings (not by a phone that failed) */
 function offerLan(asked) {
+  // Asked for again while the last answer still shows (allowed it since?): start over. It did nothing for 25 s.
+  if (lanBox && asked && !lanBox.querySelector('[data-lan="allow"]')) closeLan();
   if (lanBox) return;
   const box = lanBox = document.createElement('div');
   box.className = 'lan-help retro-box';

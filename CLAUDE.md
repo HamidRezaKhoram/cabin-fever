@@ -169,7 +169,7 @@ testing tools: `docs/design/testing-and-bots.md`. The short version:
 - **Every random choice in a game comes from `this.rng`** (`games/rng.js`, seeded per game,
   `RUMPUS_SEED` replays one) and stays inside set bounds (`rng.int(lo, hi)`, `rng.range`).
 - **Phone screen updates** (`play.js` render): same screen + same controls → `morph`; if the update adds,
-  removes or repurposes a control (`controlsOf`), the screen is rebuilt and bound again, keeping what was
+  removes, moves (a line above it counts) or repurposes a control (`controlsOf`), the screen is rebuilt and bound again, keeping what was
   typed — a morph left new buttons without their bind() listeners (taps that did nothing). Prefer listeners
   delegated on `root` (removed in `onCleanup`). Drawing pads are `data-live` (morph leaves them alone) and
   `drawPad(host, key)` keeps strokes across a rebuild.
