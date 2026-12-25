@@ -51,6 +51,8 @@ const say = (ok, what) => { if (!ok) bad++; console.log(`  ${ok ? '✔' : '✖'}
   // A double tap on Send: the second half mustn't answer the next screen (it placed a bet nobody chose).
   await start('majority', G); await type(); await f.press(G, { ms: 70 });
   await p.waitForSelector('.bet-btn', { timeout: 3000 }).catch(() => {});
+  // (However long the TV took to show the next screen here, the second tap is 0.1 s after the first.)
+  await p.evaluate(() => new Function('lastTouch.at = Date.now() - 100')());
   await f.tapAgain({ ms: 70 }); await human.sleep(400);
   { const s = await subs(); say(s.length === 1 && /text/.test(s[0]), `a double tap on Send places no bet (${s.join(' ')})`); }
   await f.press(p.locator('.bet-btn').first(), { ms: 90 }); await human.sleep(350);
